@@ -262,7 +262,7 @@ func loadIgnorePatterns(repoRoot string) ([]string, error) {
 		patterns = append(patterns, line)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, busyOr(err)
 	}
 	return patterns, nil
 }
