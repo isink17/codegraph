@@ -199,6 +199,8 @@ func transientKind(err error) (string, bool) {
 		return "sqlite_busy", true
 	case errors.Is(err, store.ErrScanActive):
 		return "scan_active", true
+	case errors.Is(err, config.ErrRepoConfigBusy):
+		return "config_busy", true
 	}
 	return "", false
 }
@@ -307,8 +309,8 @@ func (w *Watcher) Run(ctx context.Context, repoRoot string, repoID int64, deboun
 // synchronously, after config loading, fsnotify creation, the initial
 // recursive watch registration, the start-up reconciliation pass and the flush
 // loop start. It is not called when setup fails permanently or ctx is canceled
-// first. A retryable failure during setup does not withhold it: Stats().State
-// then reads recovering until recovery completes. Readiness never claims that
+// first. A busy repository config read during setup is retried at most six
+// times and withholds readiness until it succeeds. Readiness never claims that
 // every OS event will be delivered or that the index is fresh.
 func (w *Watcher) RunWithReady(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration, ready func()) error {
 	return w.run(ctx, repoRoot, repoID, debounce, ready)
@@ -336,7 +338,24 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 		debounce = 750 * time.Millisecond
 	}
 
-	repoCfg, err := config.LoadRepo(repoRoot)
+	var repoCfg config.RepoConfig
+	for attempt, delay := 0, retryBaseDelay; ; attempt++ {
+		repoCfg, err = loadRepoConfig(repoRoot)
+		if !errors.Is(err, config.ErrRepoConfigBusy) {
+			break
+		}
+		if attempt >= maxConfigRetries {
+			break
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = nextDelay(delay)
+	}
 	if err != nil {
 		return err
 	}
@@ -1068,6 +1087,7 @@ var (
 	addWatchHook       func(path string) error
 	updateHook         func(indexer.Options) error
 	queueHook          func() error
+	loadRepoConfig     = config.LoadRepo
 )
 
 func queueFailure() error {

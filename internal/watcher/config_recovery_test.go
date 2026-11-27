@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isink17/codegraph/internal/config"
 	"github.com/isink17/codegraph/internal/indexer"
 	"github.com/isink17/codegraph/internal/parser"
 	goparser "github.com/isink17/codegraph/internal/parser/golang"
@@ -55,6 +56,26 @@ func TestWatcherRetriesMalformedConfigSeenByFlush(t *testing.T) {
 		return slices.Equal(p, []string{"main.go", "new.go"})
 	})
 	r.waitState(t, StateWatching)
+}
+
+func TestWatcherStartupRetriesBusyConfigBeforeReady(t *testing.T) {
+	shortRetries(t)
+	old := loadRepoConfig
+	var reads atomic.Int32
+	loadRepoConfig = func(root string) (config.RepoConfig, error) {
+		if reads.Add(1) <= 5 {
+			return config.RepoConfig{}, fmt.Errorf("test busy: %w", config.ErrRepoConfigBusy)
+		}
+		return old(root)
+	}
+	t.Cleanup(func() { loadRepoConfig = old })
+	r := startLiveRepo(t, map[string]string{"main.go": "package main\n"})
+	if got := reads.Load(); got != 6 {
+		t.Fatalf("config reads = %d, want six including the successful read", got)
+	}
+	if st := r.w.Stats(); st.State != StateWatching {
+		t.Fatalf("startup state = %q, want watching", st.State)
+	}
 }
 
 // Retries are spent by scheduled recovery attempts, not by the burst of events
