@@ -78,6 +78,51 @@ func TestWatcherStartupRetriesBusyConfigBeforeReady(t *testing.T) {
 	}
 }
 
+func TestWatcherStartupBusyConfigHonorsCancellation(t *testing.T) {
+	shortRetries(t)
+	root := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n")
+	s, err := store.Open(filepath.Join(t.TempDir(), "graph.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	idx := indexer.New(s, parser.NewRegistry(goparser.New()), nil)
+	if _, err := idx.Index(context.Background(), indexer.Options{RepoRoot: root}); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := s.UpsertRepo(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := loadRepoConfig
+	var reads atomic.Int32
+	loadRepoConfig = func(string) (config.RepoConfig, error) {
+		reads.Add(1)
+		return config.RepoConfig{}, config.ErrRepoConfigBusy
+	}
+	t.Cleanup(func() { loadRepoConfig = old })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- New(s, idx).RunWithReady(ctx, root, repo.ID, time.Hour, func() {}) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("startup cancellation error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("startup retry did not respond to cancellation")
+	}
+	if got := reads.Load(); got >= 6 {
+		t.Fatalf("config reads = %d after cancellation, want fewer than six", got)
+	}
+}
+
 // Retries are spent by scheduled recovery attempts, not by the burst of events
 // a single slow write raises.
 func TestWatcherConfigRetriesCountAttemptsNotEvents(t *testing.T) {
