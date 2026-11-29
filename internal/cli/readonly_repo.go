@@ -75,10 +75,11 @@ func openIndexedRepoReadOnly(ctx context.Context, cfg config.Config, repoRootCan
 // when there is none. It never creates anything, which is what lets a caller
 // decide whether creating one is its job.
 func existingRepoDBPath(cfg config.Config, repoRoot, canonical string) (string, error) {
-	candidates, err := repoDBPathsForRepo(cfg, repoRoot, canonical)
+	candidates, err := repoDBCompatibilityPaths(cfg, repoRoot, canonical)
 	if err != nil {
 		return "", err
 	}
+	var found string
 	for _, path := range candidates {
 		st, statErr := os.Stat(path)
 		if statErr != nil {
@@ -92,10 +93,18 @@ func existingRepoDBPath(cfg config.Config, repoRoot, canonical string) (string, 
 			return "", fmt.Errorf("stat %s: %w", path, statErr)
 		}
 		if st.Size() > 0 {
-			return path, nil
+			if found != "" {
+				if prior, statErr := os.Stat(found); statErr == nil && os.SameFile(prior, st) {
+					continue
+				}
+			}
+			if found != "" {
+				return "", fmt.Errorf("ambiguous repository databases for %q: both %s and %s exist; resolve the historical duplicate databases before continuing", repoRoot, found, path)
+			}
+			found = path
 		}
 	}
-	return "", nil
+	return found, nil
 }
 
 // repoRowMissingError explains a database that exists but holds no row for

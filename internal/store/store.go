@@ -1518,17 +1518,25 @@ func CanonicalRepoPath(path string) (string, error) {
 		return "", err
 	}
 	eval, err := filepath.EvalSymlinks(abs)
-	if err == nil {
-		abs = eval
+	if err != nil {
+		// A genuinely missing path is intentionally kept lexical so callers can
+		// create it later. Existing-but-unresolvable paths must fail closed: a
+		// fallback spelling could select a second database for the same repo.
+		if _, lstatErr := os.Lstat(abs); lstatErr == nil {
+			return "", fmt.Errorf("resolve physical repository path %q: %w", path, err)
+		} else if !errors.Is(lstatErr, fs.ErrNotExist) {
+			return "", fmt.Errorf("inspect repository path %q: %w", path, lstatErr)
+		}
+		return filepath.Clean(abs), nil
 	}
-	return physicalPathSpelling(filepath.Clean(abs)), nil
+	return physicalPathSpelling(filepath.Clean(eval))
 }
 
 // physicalPathSpelling recovers the spelling stored by the filesystem for an
 // existing path. EvalSymlinks resolves links but does not normalize case on
 // case-insensitive filesystems, which would give physical aliases different
 // database identities.
-func physicalPathSpelling(path string) string {
+func physicalPathSpelling(path string) (string, error) {
 	volume := filepath.VolumeName(path)
 	rest := strings.TrimPrefix(path, volume)
 	separator := string(filepath.Separator)
@@ -1544,30 +1552,26 @@ func physicalPathSpelling(path string) string {
 		candidate := filepath.Join(current, part)
 		target, err := os.Stat(candidate)
 		if err != nil {
-			return path
+			return "", fmt.Errorf("stat physical path component %q: %w", candidate, err)
 		}
 		entries, err := os.ReadDir(current)
 		if err != nil {
-			return path
+			return "", fmt.Errorf("read physical path parent %q: %w", current, err)
 		}
-		actual := part
+		actual := ""
 		for _, entry := range entries {
-			if entry.Name() == part {
-				actual = entry.Name()
-				break
-			}
-			if !strings.EqualFold(entry.Name(), part) {
-				continue
-			}
 			info, err := os.Stat(filepath.Join(current, entry.Name()))
 			if err == nil && os.SameFile(target, info) {
 				actual = entry.Name()
 				break
 			}
 		}
+		if actual == "" {
+			return "", fmt.Errorf("physical path component %q disappeared during identity resolution", candidate)
+		}
 		current = filepath.Join(current, actual)
 	}
-	return current
+	return current, nil
 }
 
 func V2DBFileNameForRepo(repoRoot string) string {

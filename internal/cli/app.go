@@ -2798,16 +2798,99 @@ func dbPathForRepo(cfg config.Config, repoRoot, canonical string) (string, error
 // same identity the repo row is keyed by, so a symlinked spelling of a root can
 // never name a different database than the root itself.
 func repoDBPathsForRepo(cfg config.Config, repoRoot, canonical string) ([]string, error) {
+	paths := make([]string, 0, 1)
 	if config.IsRepoDBDir(cfg.DBDir) {
-		return []string{filepath.Join(canonical, config.RepoArtifactsDir, store.RepoDatabaseFileName)}, nil
+		paths = append(paths, filepath.Join(canonical, config.RepoArtifactsDir, store.RepoDatabaseFileName))
+	} else {
+		paths = append(paths, filepath.Join(cfg.DBDir, store.V2DBFileNameForRepo(canonical)))
 	}
-	return []string{filepath.Join(cfg.DBDir, store.V2DBFileNameForRepo(canonical))}, nil
+	return paths, nil
 }
 
-func removeRepoDBFiles(cfg config.Config, repoRoot, canonical string) ([]string, error) {
+// repoDBCompatibilityPaths includes the current identity and the historical
+// spelling used before physical path normalization. Callers use it only when
+// discovering or removing an existing database; new databases use the current
+// path exclusively.
+func repoDBCompatibilityPaths(cfg config.Config, repoRoot, canonical string) ([]string, error) {
 	paths, err := repoDBPathsForRepo(cfg, repoRoot, canonical)
 	if err != nil {
 		return nil, err
+	}
+	legacy, err := legacyCanonicalRepoPath(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	if legacy != canonical {
+		var legacyPath string
+		if config.IsRepoDBDir(cfg.DBDir) {
+			legacyPath = filepath.Join(legacy, config.RepoArtifactsDir, store.RepoDatabaseFileName)
+		} else {
+			legacyPath = filepath.Join(cfg.DBDir, store.V2DBFileNameForRepo(legacy))
+		}
+		if legacyPath != paths[0] {
+			paths = append(paths, legacyPath)
+		}
+	}
+	if len(paths) > 1 {
+		unique := paths[:1]
+		for _, path := range paths[1:] {
+			duplicate := false
+			for _, prior := range unique {
+				if path == prior {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				unique = append(unique, path)
+			}
+		}
+		paths = unique
+	}
+	return paths, nil
+}
+
+func legacyCanonicalRepoPath(repoRoot string) (string, error) {
+	abs, err := filepath.Abs(repoRoot)
+	if err != nil {
+		return "", err
+	}
+	eval, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		return filepath.Clean(eval), nil
+	}
+	if _, lstatErr := os.Lstat(abs); lstatErr != nil && !errors.Is(lstatErr, os.ErrNotExist) {
+		return "", fmt.Errorf("inspect legacy repository path %q: %w", repoRoot, lstatErr)
+	}
+	return filepath.Clean(abs), nil
+}
+
+func removeRepoDBFiles(cfg config.Config, repoRoot, canonical string) ([]string, error) {
+	paths, err := repoDBCompatibilityPaths(cfg, repoRoot, canonical)
+	if err != nil {
+		return nil, err
+	}
+	var existing string
+	for _, path := range paths {
+		st, statErr := os.Stat(path)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("stat %s: %w", path, statErr)
+		}
+		if st.Size() == 0 {
+			continue
+		}
+		if existing != "" {
+			if prior, statErr := os.Stat(existing); statErr == nil && os.SameFile(prior, st) {
+				continue
+			}
+		}
+		if existing != "" {
+			return nil, fmt.Errorf("refusing destructive rebuild: ambiguous repository databases for %q: both %s and %s exist", repoRoot, existing, path)
+		}
+		existing = path
 	}
 	removed := make([]string, 0, len(paths)*3)
 	seen := map[string]struct{}{}
