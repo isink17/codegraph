@@ -108,7 +108,9 @@ func TestWatcherStopsAtOnceOnInvalidConfigValue(t *testing.T) {
 		if !ok || typeErr.Struct != "RepoConfig" || typeErr.Field != "exclude" {
 			t.Fatalf("err = %v, want the invalid exclude value", err)
 		}
-		if st := r.w.Stats(); st.TransientErrors != 0 {
+		// On Windows a read can meet the rename still in flight and is retried
+		// as config_busy; the invalid value itself is never retried.
+		if st := r.w.Stats(); st.TransientErrors != 0 && st.LastTransient != "config_busy" {
 			t.Fatalf("invalid config value was retried: %+v", st)
 		}
 	case <-time.After(5 * time.Second):
@@ -141,17 +143,25 @@ func TestDegradedWatcherKeepsReconcilePendingAcrossExternalScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = other.Close() })
-	// The degraded watcher keeps writing its marker; a scan that loses that
-	// race is simply run again, as a user would.
+	// The degraded watcher keeps writing its marker and may hold the writer
+	// lock for its own pass; a scan that loses either race is simply run again,
+	// as a user would.
 	otherIdx := indexer.New(other, parser.NewRegistry(goparser.New()), nil)
 	for attempt := 1; ; attempt++ {
 		_, err := otherIdx.Update(context.Background(), indexer.Options{RepoRoot: r.root})
 		if err == nil {
 			break
 		}
-		if !store.IsBusy(err) || attempt == 5 {
+		if !store.IsBusy(err) && !errors.Is(err, store.ErrScanActive) || attempt == 50 {
 			t.Fatal(err)
 		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case err := <-r.done:
+		r.done <- err
+		t.Fatalf("watcher stopped during the external scan: %v", err)
+	default:
 	}
 	if st := r.w.Stats(); st.State != StateRecovering {
 		t.Fatalf("watcher recovered during the test: %+v", st)
