@@ -1,11 +1,34 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestUpsertRepoRefusesCurrentAndHistoricalDuplicateRows(t *testing.T) {
+	root := t.TempDir()
+	s, err := Open(filepath.Join(t.TempDir(), "repo.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	canonical, err := CanonicalRepoPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRepo(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO repos(root_path, canonical_path, created_at, updated_at) VALUES(?, ?, '', '')`, root, canonical+"/../"+filepath.Base(canonical)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRepo(context.Background(), root); err == nil {
+		t.Fatal("UpsertRepo accepted duplicate physical repository rows")
+	}
+}
 
 func TestCanonicalRepoPathIgnoresEarlierSymlinkAlias(t *testing.T) {
 	parent := t.TempDir()
