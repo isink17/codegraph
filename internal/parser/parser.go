@@ -68,6 +68,7 @@ var languageNames = map[string]string{
 	"rust": "Rust", "scala": "Scala", "swift": "Swift", "typescript": "TypeScript/JavaScript",
 	"solidity": "Solidity",
 	"svelte":   "Svelte",
+	"luau":     "Luau",
 }
 
 type LanguageSupport struct {
