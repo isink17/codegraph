@@ -2778,14 +2778,12 @@ func dbPathForRepo(cfg config.Config, repoRoot, canonical string) (string, error
 	if err != nil {
 		return "", err
 	}
+	if existing, err := existingRepoDBPath(cfg, repoRoot, canonical); err != nil {
+		return "", err
+	} else if existing != "" {
+		return existing, nil
+	}
 	if config.IsRepoDBDir(cfg.DBDir) {
-		for _, path := range paths {
-			if _, err := os.Stat(path); err == nil {
-				return path, nil
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return "", fmt.Errorf("stat %s: %w", path, err)
-			}
-		}
 		if err := os.MkdirAll(filepath.Dir(paths[0]), 0o755); err != nil {
 			return "", err
 		}
