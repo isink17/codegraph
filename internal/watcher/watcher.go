@@ -356,7 +356,7 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 	var repoCfg config.RepoConfig
 	for attempt, delay := 0, retryBaseDelay; ; attempt++ {
 		repoCfg, err = loadRepoConfig(repoRoot)
-		if !errors.Is(err, config.ErrRepoConfigBusy) {
+		if _, retry := configLoadTransient(err); !retry {
 			break
 		}
 		if attempt >= maxConfigRetries {
@@ -1111,9 +1111,6 @@ func queueFailure() error {
 	}
 	return nil
 }
-
-// loadRepoConfig reads the repository config on reload; tests replace it.
-var loadRepoConfig = config.LoadRepo
 
 // isSharingViolation reports a Windows sharing violation; tests replace it.
 var isSharingViolation = sharingViolation
