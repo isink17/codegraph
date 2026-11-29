@@ -187,6 +187,17 @@ func SaveIfMissing(cfg Config) (string, bool, error) {
 // JSON, which is also how a file caught mid-write reads.
 var ErrMalformedRepoConfig = errors.New("malformed repository config")
 
+// ErrRepoConfigBusy marks a Windows sharing violation while an atomic config
+// replacement is still in progress. Callers may retry only this condition.
+var ErrRepoConfigBusy = errors.New("repository config busy")
+
+func busyOr(err error) error {
+	if sharingViolation(err) {
+		return fmt.Errorf("%w: %w", ErrRepoConfigBusy, err)
+	}
+	return err
+}
+
 func LoadRepo(repoRoot string) (RepoConfig, error) {
 	cfg := RepoConfig{
 		SemanticMaxTerms: 8,
@@ -196,7 +207,7 @@ func LoadRepo(repoRoot string) (RepoConfig, error) {
 	path := RepoConfigPath(repoRoot)
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return RepoConfig{}, err
+		return RepoConfig{}, busyOr(err)
 	}
 	if err == nil {
 		if err := json.Unmarshal(data, &cfg); err != nil {
@@ -237,7 +248,7 @@ func loadIgnorePatterns(repoRoot string) ([]string, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, busyOr(err)
 	}
 	defer f.Close()
 
@@ -251,7 +262,7 @@ func loadIgnorePatterns(repoRoot string) ([]string, error) {
 		patterns = append(patterns, line)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, busyOr(err)
 	}
 	return patterns, nil
 }
