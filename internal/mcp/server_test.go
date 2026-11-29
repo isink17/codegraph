@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/isink17/codegraph/internal/indexer"
@@ -105,6 +107,54 @@ func main() {}
 	worktree := freshness["worktree"].(map[string]any)
 	if worktree["head_at_index"] != "unknown" || worktree["head_changed"] != "unknown" {
 		t.Fatalf("worktree = %v", worktree)
+	}
+}
+
+func TestServeReadOnlyResources(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeRepoFile(t, root, "main.go", "package main\nfunc main() {}\n")
+	s := openTestStore(t)
+	defer s.Close()
+	idx := indexer.New(s, parser.NewRegistry(goparser.New()), nil)
+	repo, err := s.UpsertRepo(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.Index(ctx, indexer.Options{RepoRoot: root}); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(root, repo.ID, s, idx, query.New(s, nil), io.Discard)
+	input := bytes.NewBuffer(nil)
+	writeFrameToBuffer(t, input, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}})
+	writeFrameToBuffer(t, input, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": map[string]any{}})
+	uri := fmt.Sprintf("codegraph://repository/%d/freshness", repo.ID)
+	writeFrameToBuffer(t, input, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": map[string]any{"uri": uri}})
+	writeFrameToBuffer(t, input, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "resources/read", "params": map[string]any{"uri": "codegraph://repository/999/freshness"}})
+	writeFrameToBuffer(t, input, map[string]any{"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": map[string]any{"uri": "codegraph://repository/1/../escape"}})
+	writeFrameToBuffer(t, input, map[string]any{"jsonrpc": "2.0", "id": 6, "method": "resources/subscribe", "params": map[string]any{"uri": uri}})
+	var output bytes.Buffer
+	if err := server.Serve(ctx, input, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	responses := readAllFrames(t, &output)
+	capabilities := responses[0]["result"].(map[string]any)["capabilities"].(map[string]any)
+	if _, ok := capabilities["resources"]; !ok {
+		t.Fatalf("missing resources capability: %v", capabilities)
+	}
+	listed := responses[1]["result"].(map[string]any)["resources"].([]any)
+	if len(listed) != 3 {
+		t.Fatalf("resources = %v", listed)
+	}
+	contents := responses[2]["result"].(map[string]any)["contents"].([]any)
+	if len(contents) != 1 || !strings.Contains(contents[0].(map[string]any)["text"].(string), `"state"`) {
+		t.Fatalf("freshness contents = %v", contents)
+	}
+	if responses[3]["error"].(map[string]any)["code"] != float64(-32002) {
+		t.Fatalf("isolation error = %v", responses[3])
+	}
+	if responses[4]["error"].(map[string]any)["code"] != float64(-32002) || responses[5]["error"].(map[string]any)["code"] != float64(-32601) {
+		t.Fatalf("invalid/unsupported resource errors = %v, %v", responses[4], responses[5])
 	}
 }
 

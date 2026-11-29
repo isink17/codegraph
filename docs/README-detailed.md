@@ -8,6 +8,8 @@ The full reference for CodeGraph: installation details, client configuration, la
 
 **Reference:** [MCP Tools](#mcp-tools-32) · [Index and database behavior](#index-and-database-behavior) · [Database compatibility](#database-compatibility) · [Result Limits](#result-limits) · [Usage / Token Meter](#usage--token-meter) · [CLI Reference](#cli-reference) · [Optional: Embeddings & Agentic Mode](#optional-embeddings--agentic-mode) · [Configuration](#configuration) · [Architecture](#architecture) · [Building from Source](#building-from-source) · [Known limitations and scope of 2.0](#known-limitations-and-scope-of-20) · [Further documentation](#further-documentation) · [License](#license)
 
+For the MCP resource surface (CG-21 Phase A), see [MCP resources](mcp-resources.md).
+
 For the optional single-class Kotlin/JVM binary signature diagnostic, see
 [JVM Binary Signature Inspector](jvm-binary-inspector.md).
 
