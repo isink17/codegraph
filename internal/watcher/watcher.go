@@ -199,8 +199,25 @@ func transientKind(err error) (string, bool) {
 		return "sqlite_busy", true
 	case errors.Is(err, store.ErrScanActive):
 		return "scan_active", true
+	case errors.Is(err, config.ErrRepoConfigBusy):
+		return "config_busy", true
 	}
 	return "", false
+}
+
+// configLoadTransient is transientKind for work that reads the repository
+// config: a reload, or a flush whose indexer reads it. On Windows that read
+// also fails with a sharing violation while a writer's atomic save (a rename
+// onto config.json) is still in flight; the file is complete once the rename
+// returns, so the read is retried. A sharing violation on any other file keeps
+// transientKind's answer.
+func configLoadTransient(err error) (string, bool) {
+	var pathErr *fs.PathError
+	if isSharingViolation(err) && errors.As(err, &pathErr) &&
+		filepath.Base(pathErr.Path) == "config.json" && filepath.Base(filepath.Dir(pathErr.Path)) == config.RepoArtifactsDir {
+		return "config_busy", true
+	}
+	return transientKind(err)
 }
 
 type WatchStats struct {
@@ -233,7 +250,7 @@ type WatchStats struct {
 	// the last failure or start.
 	State string `json:"state"`
 	// TransientErrors counts retryable failures; LastTransient names the
-	// latest (enospc, emfile, enfile, sqlite_busy, scan_active).
+	// latest (enospc, emfile, enfile, sqlite_busy, config_busy, scan_active).
 	TransientErrors int64  `json:"transient_errors,omitempty"`
 	LastTransient   string `json:"last_transient,omitempty"`
 	// Recoveries counts re-registrations of the watch tree after a failure.
@@ -307,8 +324,8 @@ func (w *Watcher) Run(ctx context.Context, repoRoot string, repoID int64, deboun
 // synchronously, after config loading, fsnotify creation, the initial
 // recursive watch registration, the start-up reconciliation pass and the flush
 // loop start. It is not called when setup fails permanently or ctx is canceled
-// first. A retryable failure during setup does not withhold it: Stats().State
-// then reads recovering until recovery completes. Readiness never claims that
+// first. A busy repository config read during setup is retried at most six
+// times and withholds readiness until it succeeds. Readiness never claims that
 // every OS event will be delivered or that the index is fresh.
 func (w *Watcher) RunWithReady(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration, ready func()) error {
 	return w.run(ctx, repoRoot, repoID, debounce, ready)
@@ -336,7 +353,24 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 		debounce = 750 * time.Millisecond
 	}
 
-	repoCfg, err := config.LoadRepo(repoRoot)
+	var repoCfg config.RepoConfig
+	for attempt, delay := 0, retryBaseDelay; ; attempt++ {
+		repoCfg, err = loadRepoConfig(repoRoot)
+		if _, retry := configLoadTransient(err); !retry {
+			break
+		}
+		if attempt >= maxConfigRetries {
+			break
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = nextDelay(delay)
+	}
 	if err != nil {
 		return err
 	}
@@ -607,7 +641,7 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 		if pauseForConfig(err) {
 			forceFullScan.Store(true)
 		} else {
-			kind, ok := transientKind(err)
+			kind, ok := configLoadTransient(err)
 			if !ok {
 				return err
 			}
@@ -697,7 +731,7 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 					}
 					continue
 				}
-				if kind, ok := transientKind(err); ok && loopCtx.Err() == nil {
+				if kind, ok := configLoadTransient(err); ok && loopCtx.Err() == nil {
 					// Claimed paths stay in the dirty queue and the next claim
 					// takes them again; the retry is a full pass because the
 					// failed one may have left the graph partly written.
@@ -738,9 +772,9 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 			recoverAt, recoverTimer = nil, nil
 			// The configuration is read again too: a change to it may have
 			// raised no event while the tree was unregistered.
-			nextCfg, err := config.LoadRepo(repoRoot)
+			nextCfg, err := loadRepoConfig(repoRoot)
 			if err != nil {
-				if _, ok := transientKind(err); !ok {
+				if _, ok := configLoadTransient(err); !ok {
 					if errors.Is(err, config.ErrMalformedRepoConfig) {
 						configRetries++
 						if configRetries < maxConfigRetries && pauseForConfig(err) {
@@ -756,7 +790,7 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 				err = resetWatcher(true)
 			}
 			if err != nil {
-				kind, ok := transientKind(err)
+				kind, ok := configLoadTransient(err)
 				if !ok {
 					return fmt.Errorf("recover watcher: %w", err)
 				}
@@ -814,9 +848,9 @@ func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, deboun
 			}
 			if configChanged {
 				w.eventsIgnored.Add(1)
-				nextCfg, loadErr := config.LoadRepo(repoRoot)
+				nextCfg, loadErr := loadRepoConfig(repoRoot)
 				if loadErr != nil {
-					if kind, ok := transientKind(loadErr); ok {
+					if kind, ok := configLoadTransient(loadErr); ok {
 						degradeRegistration(kind)
 						continue
 					}
@@ -1068,6 +1102,7 @@ var (
 	addWatchHook       func(path string) error
 	updateHook         func(indexer.Options) error
 	queueHook          func() error
+	loadRepoConfig     = config.LoadRepo
 )
 
 func queueFailure() error {
@@ -1076,3 +1111,6 @@ func queueFailure() error {
 	}
 	return nil
 }
+
+// isSharingViolation reports a Windows sharing violation; tests replace it.
+var isSharingViolation = sharingViolation

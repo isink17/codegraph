@@ -10,7 +10,7 @@ Call-site references follow their edges. A reference carries the syntax fact and
 
 Queries read the persisted relationship. For a known symbol, callers and callees follow the stored destination identity, so a stale ID returns nothing and a refused edge is never reconstructed from spelling. Only a name no symbol carries may return unresolved-spelling hints, which are hints and not relationships.
 
-Release archives are built with CGO and include the tree-sitter parsers. In an explicit `CGO_ENABLED=0` build, Go (via `go/ast`) and Python (via the pure fallback parser) still produce call edges. The other languages keep heuristic symbol and import navigation but produce no call edges, so none of the call-resolution behaviour below applies to them in that build. CodeGraph will not update a tree-sitter graph using one of those heuristic parsers, because the update would delete its call edges.
+Release archives are built with CGO and include the tree-sitter parsers. In an explicit `CGO_ENABLED=0` build, Go (via `go/ast`) and Python (via the pure fallback parser) still produce call edges. The other languages, except Solidity and Svelte, which have no such parser, keep heuristic symbol and import navigation but produce no call edges, so none of the call-resolution behaviour below applies to them in that build. CodeGraph will not update a tree-sitter graph using one of those heuristic parsers, because the update would delete its call edges.
 
 ## Go
 
@@ -56,7 +56,7 @@ Malformed `use` declarations are skipped.
 
 Only the Rust module pass resolves Rust calls, and generic repository-wide matching never sees a Rust edge. Crate membership comes from primary evidence only:
 - Any `lib.rs` or `main.rs` is a crate root, identified by its full stored path. A matching basename never makes two roots the same crate.
-- Membership spreads through `mod` declarations to exactly one of `name.rs` or `name/mod.rs`.
+- Membership spreads through `mod` declarations to exactly one of `name.rs` or `name/mod.rs`. A `mod name;` inside inline modules is looked up one directory deeper per inline module, as rustc does (`mod m { mod sub; }` in `lib.rs` is `m/sub.rs`). Under an inline module with an attribute that may move or remove it, such as `#[path]` or `#[cfg]`, the declaration links no file.
 - Two candidate files, or a file claimed by two crates, prove nothing.
 - Stored membership is a cache, not proof. A file whose `mod` declaration disappears loses its membership.
 - Finding roots by directory prefix only decides which rows to load.
@@ -87,11 +87,13 @@ These stay unresolved:
 
 Macro invocations produce no call edges. `#[path]`, `cfg` and Cargo manifests are not read.
 
+No cfg predicate is evaluated, so code a cfg may remove binds no call. An item under `#[cfg]` or another unproven attribute, and a file, inline module, function, impl or trait body under an inner `#![cfg]` or a `#![cfg_attr]` that may expand to a cfg, is unproven. Calls into it, out of it, and through its imports and re-exports stay unresolved, even where caller and target share the same cfg; so do calls into a module file it declares. Its `use` declarations are still recorded as file imports. A cfg on a statement or block inside a function gates only the call site, not the caller or target, so such a call still binds. Other inner attributes, such as `#![cfg_attr(not(feature = "std"), no_std)]` or `#![allow]`, change nothing.
+
 An incremental update maps changed files to the crates they affect, clears every Rust binding in those crates, and re-decides all of their edges. Tests pin the result to a fresh index across added and removed `use`, `mod` and `pub use` declarations, aliases, renames, moves and visibility changes.
 
 ## C and C++
 
-`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx` and `.ipp` files are all indexed as one language, `cpp`. The tree-sitter parser uses the C grammar for `.c` files and the C++ grammar for the rest.
+`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `.ipp`, Metal `.metal` and CUDA `.cu` and `.cuh` files are all indexed as one language, `cpp`. The tree-sitter parser uses the C grammar for `.c` files and the C++ grammar for the rest. Before parsing a Metal or CUDA file it blanks Metal `[[...]]` attributes, CUDA execution-space specifiers, `__launch_bounds__(...)` and `<<<...>>>` launch configurations in a same-length copy, so positions are unchanged and a kernel launch `k<<<grid, block>>>(a)` is the call `k(a)`; a `.h` or `.hpp` header gets this only when it contains `__global__`, `__device__` or `<<<`.
 
 It records:
 - function definitions, and separate declaration rows from headers and class bodies, each with a canonical parameter signature and any `static` or `extern "C"` linkage
@@ -440,6 +442,10 @@ A Swift call never binds a symbol in another language. A change to any Swift fil
 ## Solidity
 
 The CGO Tree-sitter adapter extracts contracts, interfaces, libraries, functions, constructors, modifiers, events, custom errors, structs, enums and user-defined value types. It records import paths, modifier invocations and grammar call-expression syntax as unbound references. Calls, imports, inheritance, overloads, library dispatch, modifier execution and dynamic dispatch are not resolved; it emits no edges or generic file-import rows. Solidity is unavailable in no-CGO builds. The parser does not claim compiler or EVM parity. See [Solidity parser provenance and validation](solidity-lp2-validation.md).
+
+## Svelte
+
+The CGO adapter reads only the leading instance and module `<script>` blocks of a `.svelte` file and extracts their declarations, literal imports and call references with the TypeScript/JavaScript parser. Templates, directives, styles and scripts after markup contribute nothing. No call is resolved and no edges are written. Svelte is unavailable in no-CGO builds. See [Svelte component parsing](svelte-parser-provenance.md).
 
 ## Ruby
 
