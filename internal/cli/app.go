@@ -824,16 +824,24 @@ func runIndex(ctx context.Context, cfg config.Config, stdout io.Writer, cmdName 
 	}
 	removedDBFiles := []string{}
 	if rebuild {
-		paths, pathErr := repoDBPathsForRepo(cfg, repoRoot, canonical)
+		paths, pathErr := repoDBCompatibilityPaths(cfg, repoRoot, canonical)
 		if pathErr != nil {
 			return pathErr
 		}
-		var release func()
-		ctx, release, err = store.AcquireRepositoryScan(ctx, paths[0], canonical)
-		if err != nil {
-			return err
+		releases := make([]func(), 0, len(paths))
+		defer func() {
+			for i := len(releases) - 1; i >= 0; i-- {
+				releases[i]()
+			}
+		}()
+		for _, path := range paths {
+			var release func()
+			ctx, release, err = store.AcquireRepositoryScan(ctx, path, canonical)
+			if err != nil {
+				return err
+			}
+			releases = append(releases, release)
 		}
-		defer release()
 		for _, path := range paths {
 			live, err := store.WatcherActive(path)
 			if err != nil {
