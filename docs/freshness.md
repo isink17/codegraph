@@ -304,7 +304,9 @@ Retryable failures are the OS running out of watches or descriptors
 (`ENOSPC`, `EMFILE`, `ENFILE`), SQLite reporting busy or locked, and, on
 Windows, a read of `.codegraph/config.json` (by a reload, a recovery or a
 flush) refused with a sharing violation while a rename onto the file is still
-in flight (`config_busy`). On one the
+in flight (`config_busy`), and another scan
+(`index`, `update`, `index --rebuild` or another watcher's pass) holding the
+repository's writer lock (`scan_active`). On one the
 watcher records `reconcile_pending`, keeps every claimed path in the dirty
 queue, and retries after a delay that doubles from 250 ms to 30 s. A failed
 registration is retried by re-registering the whole tree (the old watches are
@@ -314,6 +316,9 @@ after the latest failure completes with the tree registered. Every other
 error stops the watcher with that error: an unreadable or invalid repository
 config after a change, a closed or corrupt database, a missing or unreadable
 repository root, a refused parser downgrade, cancellation.
+Retrying `scan_active` does not make `index --rebuild` safe under a running
+watcher: the rebuild replaces the database file, and the watcher keeps using
+the one it opened. Stop `watch` before a rebuild.
 
 A repository config that is not valid JSON, as a file caught mid-write reads,
 is the one config error that is retried, whichever reads it first: an event,
