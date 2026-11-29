@@ -199,6 +199,12 @@ func (a *TypeScriptAdapter) Profile() parser.Profile {
 	return parser.NewProfile("typescript", "treesitter:typescript:v2", true)
 }
 
+// Rust v7 reads an inner #![cfg] (or a cfg_attr that may expand to one) on a
+// file, an inline module, a function, impl or trait body like an outer #[cfg]:
+// the file's imports, child modules and items are unproven and its calls stay
+// unresolved; imports inside a cfg-gated inline module are no longer recorded.
+// Unchanged bytes persist different evidence, so every Rust file has to reach
+// the parser again.
 // Rust v6 marks a qualified call whose first path segment an enclosing
 // function, impl or trait declares as a generic type parameter
 // (graph.RustCallBlockScopeEvidence); unchanged bytes persist a different edge
@@ -217,9 +223,14 @@ func (a *TypeScriptAdapter) Profile() parser.Profile {
 // directory. Unchanged bytes persist a different row, and the resolver joins
 // the new spelling exactly, so every Rust file has to reach the parser again.
 func (a *RustAdapter) Profile() parser.Profile {
-	return parser.NewProfile("rust", "treesitter:rust:v6", true)
+	return parser.NewProfile("rust", "treesitter:rust:v7", true)
 }
 
+// Ruby v7 emits an argument-less bare identifier inside a method as an
+// implicit-receiver call when the method declares no local of that name.
+// Unchanged bytes now persist new call edges and references, so every Ruby
+// file has to reach the parser again.
+//
 // Ruby v6 records a `def` passed as the only argument of a visibility modifier
 // (`private def run`, `private_class_method def self.build`, `module_function
 // def tool`) as the method it defines, with its body's calls, and no longer
@@ -246,7 +257,7 @@ func (a *RustAdapter) Profile() parser.Profile {
 // otherwise a repository indexed under v2 would keep edges this parser refuses
 // to emit and never reparse.
 func (a *RubyAdapter) Profile() parser.Profile {
-	return parser.NewProfile("ruby", "treesitter:ruby:v6", true)
+	return parser.NewProfile("ruby", "treesitter:ruby:v7", true)
 }
 func (a *SwiftAdapter) Profile() parser.Profile {
 	return parser.NewProfile("swift", "treesitter:swift:v7", true)
