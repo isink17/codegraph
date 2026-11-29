@@ -16,6 +16,7 @@ func newDefaultRegistry() *parser.Registry {
 		tsparser.NewCSharp(),
 		tsparser.NewTypeScript(),
 		tsparser.NewSvelte(),
+		tsparser.NewLuau(),
 		tsparser.NewRust(),
 		tsparser.NewRuby(),
 		tsparser.NewSwift(),

@@ -93,6 +93,7 @@ var parserSemanticEpochs = map[string]int{
 	"treesitter:scala":    1,
 	"treesitter:solidity": 1,
 	"treesitter:svelte":   1,
+	"treesitter:luau":     1,
 	"treesitter:swift":    1, "treesitter:typescript": 1,
 	"python-regex:python": 2,
 	"heuristic:cpp":       1, "heuristic:csharp": 1, "heuristic:go": 1,
