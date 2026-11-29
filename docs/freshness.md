@@ -301,7 +301,10 @@ as a full scan, so after every commit freshness reads `stale_known` with
 | `recovering` | A retryable failure left registration or queued work unverified. |
 
 Retryable failures are the OS running out of watches or descriptors
-(`ENOSPC`, `EMFILE`, `ENFILE`), SQLite reporting busy or locked, and another scan
+(`ENOSPC`, `EMFILE`, `ENFILE`), SQLite reporting busy or locked, and, on
+Windows, a read of `.codegraph/config.json` (by a reload, a recovery or a
+flush) refused with a sharing violation while a rename onto the file is still
+in flight (`config_busy`), and another scan
 (`index`, `update`, `index --rebuild` or another watcher's pass) holding the
 repository's writer lock (`scan_active`). On one the
 watcher records `reconcile_pending`, keeps every claimed path in the dirty
