@@ -15,5 +15,15 @@ func noCGOCapabilities() map[string]parser.NoCGOCapability {
 		"rust": {Parser: true}, "scala": {Parser: true}, "swift": {Parser: true}, "typescript": {Parser: true},
 		"solidity": {Parser: false, CallGraph: false},
 		"svelte":   {Parser: false, CallGraph: false},
+		"luau":     {Parser: false, CallGraph: false},
+		"vue":      {Parser: false, CallGraph: false},
+		"astro":    {Parser: false, CallGraph: false},
+		"bash":     {Parser: false, CallGraph: false},
+		"r":        {Parser: false, CallGraph: false},
+		"objc":     {Parser: false, CallGraph: false},
+		"pascal":   {Parser: false, CallGraph: false},
+		"cobol":    {Parser: false, CallGraph: false},
+		"cfml":     {Parser: false, CallGraph: false},
+		"vbnet":    {Parser: false, CallGraph: false},
 	}
 }

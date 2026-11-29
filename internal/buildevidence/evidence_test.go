@@ -31,7 +31,7 @@ func testArtifact() Artifact {
 func testProof() *Proof {
 	return &Proof{
 		TaskOutcome: "TASK_REPORTED_WORK", TaskDidWork: true,
-		TaskInputSHA256: []string{}, CompilerArtifacts: []FileIdentity{},
+		TaskInputSHA256: []string{strings.Repeat("c", 64)}, CompilerArtifacts: []FileIdentity{{Name: "Hello.class", SHA256: strings.Repeat("d", 64)}},
 		OutputFiles: []OutputFile{{Path: "app/build/classes/kotlin/main/Hello.class", SHA256: strings.Repeat("b", 64)}},
 		OutputRoots: []string{"app/build/classes/kotlin/main"}, TaskInputsComplete: true, TaskInputsStable: true, OutputsComplete: true, OutputsContained: true,
 		Dimensions: ProofDimensions{
@@ -191,6 +191,85 @@ func TestV2CacheOutcomeCannotAuthorizeFreshExecution(t *testing.T) {
 	p.Dimensions.TaskExecution.State = Complete
 	if err := validateProof(*p); err == nil {
 		t.Fatal("cache-restored output accepted as new compiler execution")
+	}
+}
+
+func TestSemanticResolutionEvidenceRequiresCompleteCompilerProof(t *testing.T) {
+	a := testArtifact()
+	a.Schema = Schema
+	a.Proof = testProof()
+	if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "gradle runtime JDK") {
+		t.Fatalf("incomplete compiler proof accepted: %v", err)
+	}
+}
+
+func TestSemanticResolutionEvidenceAcceptsOnlyCompleteBoundedCompilation(t *testing.T) {
+	a := testArtifact()
+	a.Schema = Schema
+	a.Proof = testProof()
+	a.Proof.TaskOutcome = "TASK_REPORTED_WORK"
+	a.Proof.OutputRootsClean = true
+	complete := Dimension{State: Complete, Provenance: []string{"pinned fixture"}}
+	completeProof := ProofDimensions{GradleRuntimeJDK: complete}
+	completeProof.TaskExecution = complete
+	completeProof.CompilerRuntime = complete
+	completeProof.SelectedToolchain = complete
+	completeProof.ABIInputs = complete
+	completeProof.OutputProvenance = complete
+	a.Proof.Dimensions = completeProof
+	if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err != nil {
+		t.Fatalf("complete bounded compilation rejected: %v", err)
+	}
+	if err := a.ValidateCurrent(a.InputFingerprint); err != nil {
+		t.Fatalf("freshness validation rejected promoted proof: %v", err)
+	}
+	encoded, err := a.Marshal()
+	if err != nil {
+		t.Fatalf("trusted artifact did not serialize: %v", err)
+	}
+	decoded, err := Decode(encoded)
+	if err != nil {
+		t.Fatalf("trusted artifact did not round-trip: %v", err)
+	}
+	if err := decoded.ValidateSemanticResolutionEvidence(a.InputFingerprint); err != nil {
+		t.Fatalf("round-tripped trusted artifact rejected: %v", err)
+	}
+	a.Proof.OutputsContained = false
+	if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "contained output inventory") {
+		t.Fatalf("uncontained output accepted: %v", err)
+	}
+}
+
+func TestSemanticResolutionEvidenceRejectsEmptyOutputInventory(t *testing.T) {
+	a := testArtifact()
+	a.Schema = Schema
+	a.Proof = testProof()
+	a.Proof.TaskOutcome = "TASK_REPORTED_WORK"
+	a.Proof.OutputRootsClean = true
+	a.Proof.OutputFiles = []OutputFile{}
+	complete := Dimension{State: Complete, Provenance: []string{"pinned fixture"}}
+	a.Proof.Dimensions = ProofDimensions{GradleRuntimeJDK: complete, TaskExecution: complete, CompilerRuntime: complete, SelectedToolchain: complete, ABIInputs: complete, OutputProvenance: complete}
+	if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "non-empty compiler output inventory") {
+		t.Fatalf("empty output inventory accepted: %v", err)
+	}
+}
+
+func TestSemanticResolutionEvidenceRejectsStaleAndNoWorkArtifacts(t *testing.T) {
+	a := testArtifact()
+	a.Schema = Schema
+	a.Proof = testProof()
+	a.Proof.TaskOutcome = "TASK_REPORTED_WORK"
+	a.Proof.OutputRootsClean = true
+	complete := Dimension{State: Complete, Provenance: []string{"pinned fixture"}}
+	a.Proof.Dimensions = ProofDimensions{GradleRuntimeJDK: complete, TaskExecution: complete, CompilerRuntime: complete, SelectedToolchain: complete, ABIInputs: complete, OutputProvenance: complete}
+	if err := a.ValidateSemanticResolutionEvidence(strings.Repeat("b", 64)); err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("stale artifact accepted: %v", err)
+	}
+	a.Proof.TaskOutcome = "COMPLETED_NO_WORK"
+	a.Proof.TaskDidWork = false
+	a.Proof.TaskSkipped = false
+	if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "successful compilation") {
+		t.Fatalf("no-work artifact accepted: %v", err)
 	}
 }
 

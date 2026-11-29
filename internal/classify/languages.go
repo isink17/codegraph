@@ -234,8 +234,8 @@ var nodeCoreModules = map[string]bool{
 // default parser registries. Capabilities() exposes it as a deterministic
 // coverage table; internal/cli tests compare that table with the live registry.
 var canonicalLanguages = []string{
-	"cpp", "csharp", "dart", "go", "hcl", "java", "kotlin", "lua", "luau", "php", "python", "ruby",
-	"rust", "scala", "swift", "typescript",
+	"cpp", "csharp", "dart", "go", "hcl", "java", "kotlin", "lua", "php", "python", "ruby",
+	"astro", "bash", "cfml", "cobol", "luau", "objc", "pascal", "r", "rust", "scala", "svelte", "swift", "typescript", "vbnet", "vue",
 }
 
 // shadowingGap documents the one asymmetry in how project evidence is used.
@@ -269,6 +269,12 @@ const shadowingGap = "stdlib and external do not abstain on project modules that
 // package manifest, an alias, or an imported-symbol list that CodeGraph does not
 // persist at all.
 var conservativeGaps = map[string]string{
+	"objc":   "Objective-C message dispatch, categories, protocols and runtime lookup are dynamic; only syntax-level project evidence is classified",
+	"pascal": "Pascal unit and dialect resolution depends on compiler search paths and conditional compilation, which are not indexed; only syntax-level project evidence is classified",
+	"r":      "R package resolution and non-literal evaluation are not persisted, so only syntax-level project evidence is classified",
+	"cobol":  "COBOL dialect, COPY search paths and dynamic CALL targets are not persisted, so only syntax-level project evidence is classified",
+	"cfml":   "CFML runtime dispatch, dynamic includes, component inheritance and expression-driven calls are not persisted, so only syntax-level project evidence is classified",
+	"vbnet":  "VB.NET overload binding, partial type merging and runtime dispatch are not persisted, so only syntax-level project evidence is classified",
 	"cpp": "the `<vector>` vs `\"local.h\"` distinction is destroyed at parse " +
 		"time (cpp_adapter.go trims both delimiter sets), so a system header " +
 		"and a project header are the same string",
@@ -304,6 +310,16 @@ var conservativeGaps = map[string]string{
 		"first segment may name an external crate or a crate-root module; and a " +
 		"`std::`/`core::`/`alloc::` prefix in dst_name is trusted without a " +
 		"project-shadowing check, so a crate with its own `mod core` is misread",
+	"svelte": "component scripts reuse JavaScript/TypeScript syntax, but Svelte " +
+		"template and compiler-generated bindings are deliberately not modeled",
+	"astro": "component frontmatter reuses JavaScript/TypeScript syntax, but Astro " +
+		"markup and compiler-generated bindings are deliberately not modeled",
+	"bash": "shell expansion, aliases, sourced runtime files and PATH resolution are " +
+		"dynamic and are not proven by the parsed command spelling",
+	"luau": "Luau module resolution and runtime globals are not persisted, so only " +
+		"syntax-level project evidence is classified",
+	"vue": "component scripts reuse JavaScript/TypeScript syntax, but Vue template " +
+		"and compiler-generated bindings are deliberately not modeled",
 	"typescript": "named imports (`import {map} from \"lodash\"`) do not " +
 		"persist the local binding, and a tsconfig `paths` alias can make a " +
 		"bare specifier project-local",

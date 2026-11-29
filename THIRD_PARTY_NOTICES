@@ -54,6 +54,94 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
+Component: Tree-sitter Pascal grammar (vendored)
+Go package: github.com/isink17/codegraph/internal/parser/treesitter/pascalgrammar
+Upstream: https://github.com/Isopod/tree-sitter-pascal
+Revision: 3a274dce7346b7d5e3238ff7450e0a45c0701d78
+License: MIT; see internal/parser/treesitter/pascalgrammar/LICENSE.
+
+================================================================================
+Component: Tree-sitter COBOL grammar (vendored)
+Go package: github.com/isink17/codegraph/internal/parser/treesitter/cobolgrammar
+Upstream: https://github.com/yutaro-sakamoto/tree-sitter-cobol
+Source snapshot: preserved implementation commit 7d6e24eb2808608b31b7134977f1c1a1cf2e2377; see internal/parser/treesitter/cobolgrammar/PROVENANCE.md
+License: MIT; see internal/parser/treesitter/cobolgrammar/LICENSE.
+
+================================================================================
+Component: Tree-sitter CFML grammars (vendored)
+Go package: github.com/isink17/codegraph/internal/parser/treesitter/cfmlgrammar
+Upstream: https://github.com/cfmleditor/tree-sitter-cfml
+Revision: 455a4420b804570eaee1c14aee4324c49901d105
+Generated with: tree-sitter-cli@0.24.7; parser ABI 14
+License: MIT; see internal/parser/treesitter/cfmlgrammar/LICENSE.
+
+================================================================================
+Component: Tree-sitter VB.NET grammar (vendored)
+Go package: github.com/isink17/codegraph/internal/parser/treesitter/vbnetgrammar
+Upstream: https://github.com/govindbanura/tree-sitter-vbnet
+Source snapshot: preserved implementation commit caac9b6f4d5f4a80c8be802c9139e0686c2db83d; see internal/parser/treesitter/vbnetgrammar/PROVENANCE.md
+Generated with: tree-sitter-cli@0.24.7; parser ABI 14
+License: MIT; see internal/parser/treesitter/vbnetgrammar/LICENSE.
+
+================================================================================
+Component: Tree-sitter Objective-C grammar (vendored)
+Go package: github.com/isink17/codegraph/internal/parser/treesitter/objcgrammar
+Upstream: https://github.com/tree-sitter-grammars/tree-sitter-objc
+Revision: 181a81b8f23a2d593e7ab4259981f50122909fda
+License: MIT
+
+The MIT License (MIT)
+
+Copyright (c) 2023 Amaan Qureshi <amaanq12@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+Component: Tree-sitter R grammar (vendored)
+Go package: github.com/isink17/codegraph/internal/parser/treesitter/rgrammar
+Upstream: https://github.com/r-lib/tree-sitter-r
+Revision: 58a22794466c0fc15b0d3b40531db751593721e8
+License: MIT
+
+MIT License
+
+Copyright (c) 2025 tree-sitter-r authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
 Component: ICU Unicode headers (bundled with the Tree-sitter runtime)
 Go package: github.com/smacker/go-tree-sitter
 Upstream: https://github.com/unicode-org/icu (icu4c/source/common/unicode)
@@ -476,6 +564,33 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Component: Tree-sitter Bash grammar (vendored)
+Go package: github.com/isink17/codegraph/internal/parser/treesitter/bashgrammar
+Source: tree-sitter-bash 0.23.3, commit 487734f8, ABI 14
+License: MIT; see internal/parser/treesitter/bashgrammar/LICENSE.
+
+The MIT License (MIT)
+
+Copyright (c) 2017 Max Brunsfeld
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ================================================================================
 Component: go-tree-sitter (Go bindings)
@@ -1971,8 +2086,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ================================================================================
 Component: modernc.org/sqlite
 Go module: modernc.org/sqlite
-Upstream: https://pkg.go.dev/modernc.org/sqlite@v1.40.1
-Revision: v1.40.1
+Upstream: https://pkg.go.dev/modernc.org/sqlite@v1.39.1
+Revision: v1.39.1
 License: BSD-3-Clause (SQLite: public domain)
 Copyright: Copyright (c) 2017 The Sqlite Authors. All rights reserved.
 Notes: Contains SQLite translated to Go; SQLite is in the public domain (SQLITE-LICENSE).

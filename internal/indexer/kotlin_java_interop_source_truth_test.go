@@ -31,11 +31,13 @@ import lib.CompanionService;
 class Caller { void call() {
     ActionsKt.run();
     Service.INSTANCE.run();
+    Service.run();
     Service.staticRun();
     CompanionService.Companion.run();
     CompanionService.staticRun();
 } }`,
 	})
+	r.assertFreshParity(t, "pinned Kotlin-Java source truth")
 	db, err := sql.Open(store.SQLiteDriverName(), r.dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +97,7 @@ class Caller { void call() {
 	}{
 		"ActionsKt.run":                  {"lib.run", "java_import_scope", true}, // Kotlin file-facade evidence
 		"Service.INSTANCE.run":           {"lib.Service.run", "java_import_scope", true},
+		"Service.run":                    {"", "", false},
 		"Service.staticRun":              {"lib.Service.staticRun", "java_import_scope", true},
 		"CompanionService.Companion.run": {"lib.CompanionService.Companion.run", "java_import_scope", true},
 		"CompanionService.staticRun":     {"lib.CompanionService.Companion.staticRun", "java_import_scope", true},

@@ -374,7 +374,7 @@ func currentFingerprintContext(ctx context.Context, repositoryRoot string, artif
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := artifact.Validate(); err != nil {
+	if err := validateArtifactForFreshness(artifact); err != nil {
 		return "", err
 	}
 	root, err := filepath.Abs(repositoryRoot)
