@@ -165,7 +165,7 @@ func Decode(data []byte) (Artifact, error) {
 		return Artifact{}, fmt.Errorf("decode build evidence trailer: %w", err)
 	}
 	artifact = artifact.withUnknownOmissions()
-	if err := artifact.Validate(); err != nil {
+	if err := validateArtifactForFreshness(artifact); err != nil {
 		return Artifact{}, err
 	}
 	return artifact, nil
@@ -174,7 +174,7 @@ func Decode(data []byte) (Artifact, error) {
 // Marshal validates and emits deterministic struct-ordered JSON.
 func (a Artifact) Marshal() ([]byte, error) {
 	a = a.withUnknownOmissions()
-	if err := a.Validate(); err != nil {
+	if err := validateArtifactForFreshness(a); err != nil {
 		return nil, err
 	}
 	return json.Marshal(a)
@@ -275,6 +275,94 @@ func (a Artifact) Validate() error {
 		if err := validateProof(*a.Proof); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ValidateSemanticResolutionEvidence applies the stricter contract required
+// before build evidence may authorize a compiler-derived semantic edge. The
+// ordinary artifact validator intentionally accepts incomplete diagnostic
+// evidence; this gate must not.
+func (a Artifact) ValidateSemanticResolutionEvidence(currentFingerprint string) error {
+	if !isSHA256(currentFingerprint) {
+		return fmt.Errorf("current input fingerprint must be a SHA-256 digest")
+	}
+	if a.InputFingerprint != currentFingerprint {
+		return fmt.Errorf("build evidence is stale: input fingerprint does not match current inputs")
+	}
+	// Validate's ordinary v2 contract deliberately rejects promoted proof
+	// dimensions. Validate the structural fields with those dimensions masked,
+	// then apply the stricter promotion checks below.
+	structural := a
+	if structural.Proof != nil {
+		proof := *structural.Proof
+		incomplete := Dimension{State: Incomplete, Provenance: []string{"semantic gate structural validation"}}
+		proof.Dimensions = ProofDimensions{
+			GradleRuntimeJDK: incomplete, TaskExecution: incomplete,
+			CompilerRuntime: incomplete, SelectedToolchain: incomplete,
+			ABIInputs: incomplete, OutputProvenance: incomplete,
+		}
+		structural.Proof = &proof
+	}
+	// Structural validation independently checks output paths and hashes. The
+	// compiler-artifact inventory is intentionally separate: it identifies the
+	// compiler inputs, while OutputFiles identifies produced class outputs.
+	if err := structural.Validate(); err != nil {
+		return err
+	}
+	if a.Schema != Schema || a.Proof == nil {
+		return fmt.Errorf("semantic resolution requires schema v2 proof")
+	}
+	for _, item := range []struct {
+		name      string
+		dimension Dimension
+	}{
+		{"source", a.Evidence.Dimensions.Source},
+		{"generated", a.Evidence.Dimensions.Generated},
+		{"excluded", a.Evidence.Dimensions.Excluded},
+		{"dependency", a.Evidence.Dimensions.Dependency},
+		{"external_metadata", a.Evidence.Dimensions.ExternalMetadata},
+		{"compiler_identity", a.Evidence.Dimensions.CompilerIdentity},
+	} {
+		if err := validateDimension(item.name, item.dimension); err != nil {
+			return err
+		}
+		if item.dimension.State != Complete {
+			return fmt.Errorf("semantic resolution requires complete %s evidence", item.name)
+		}
+	}
+	for _, item := range []struct {
+		name      string
+		dimension Dimension
+	}{
+		{"gradle runtime JDK", a.Proof.Dimensions.GradleRuntimeJDK},
+		{"task execution", a.Proof.Dimensions.TaskExecution},
+		{"compiler runtime", a.Proof.Dimensions.CompilerRuntime},
+		{"selected toolchain", a.Proof.Dimensions.SelectedToolchain},
+		{"ABI inputs", a.Proof.Dimensions.ABIInputs},
+		{"output provenance", a.Proof.Dimensions.OutputProvenance},
+	} {
+		if err := validateDimension(item.name, item.dimension); err != nil {
+			return err
+		}
+		if item.dimension.State != Complete {
+			return fmt.Errorf("semantic resolution requires complete %s proof", item.name)
+		}
+	}
+	if !a.Proof.TaskInputsComplete || !a.Proof.TaskInputsStable {
+		return fmt.Errorf("semantic resolution requires complete stable task inputs")
+	}
+	if len(a.Proof.TaskInputSHA256) == 0 || len(a.Proof.CompilerArtifacts) == 0 {
+		return fmt.Errorf("semantic resolution requires non-empty task inputs and compiler artifacts")
+	}
+	if len(a.Proof.OutputFiles) == 0 {
+		return fmt.Errorf("semantic resolution requires a non-empty compiler output inventory")
+	}
+	if !a.Proof.OutputsComplete || !a.Proof.OutputsContained || !a.Proof.OutputRootsClean {
+		return fmt.Errorf("semantic resolution requires clean, complete contained outputs")
+	}
+	if a.Proof.TaskOutcome != "TASK_REPORTED_WORK" {
+		return fmt.Errorf("semantic resolution requires a successful compilation task")
 	}
 	return nil
 }
@@ -403,7 +491,7 @@ func safeArtifactName(value string) bool {
 
 // ValidateCurrent refuses evidence computed from any other build input set.
 func (a Artifact) ValidateCurrent(currentFingerprint string) error {
-	if err := a.Validate(); err != nil {
+	if err := validateArtifactForFreshness(a); err != nil {
 		return err
 	}
 	if !isSHA256(currentFingerprint) {
@@ -413,6 +501,22 @@ func (a Artifact) ValidateCurrent(currentFingerprint string) error {
 		return fmt.Errorf("build evidence is stale: input fingerprint mismatch")
 	}
 	return nil
+}
+
+// validateArtifactForFreshness accepts both diagnostic artifacts and the
+// stricter promoted-proof artifacts. The latter are intentionally rejected by
+// Validate, which preserves the v2 diagnostic contract.
+func validateArtifactForFreshness(a Artifact) error {
+	if err := a.Validate(); err == nil {
+		return nil
+	} else if a.Schema == Schema && a.Proof != nil {
+		if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err == nil {
+			return nil
+		}
+		return err
+	} else {
+		return err
+	}
 }
 
 func (a Artifact) withUnknownOmissions() Artifact {

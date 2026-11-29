@@ -15,8 +15,6 @@ func newDefaultRegistry() *parser.Registry {
 		tsparser.NewKotlin(),
 		tsparser.NewCSharp(),
 		tsparser.NewTypeScript(),
-		tsparser.NewSvelte(),
-		tsparser.NewLuau(),
 		tsparser.NewRust(),
 		tsparser.NewRuby(),
 		tsparser.NewSwift(),
@@ -27,6 +25,17 @@ func newDefaultRegistry() *parser.Registry {
 		tsparser.NewHCL(),
 		tsparser.NewDart(),
 		tsparser.NewSolidity(),
+		tsparser.NewSvelte(),
+		tsparser.NewLuau(),
+		tsparser.NewVue(),
+		tsparser.NewAstro(),
+		tsparser.NewBash(),
+		tsparser.NewR(),
+		tsparser.NewObjC(),
+		tsparser.NewPascal(),
+		tsparser.NewCOBOL(),
+		tsparser.NewCFML(),
+		tsparser.NewVBNet(),
 	)
 	r.SetNoCGOCapabilities(noCGOCapabilities())
 	return r

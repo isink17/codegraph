@@ -62,9 +62,33 @@ func TestNoCgoRegistryProfiles(t *testing.T) {
 	if adapter := registry.AdapterFor("contracts/Token.sol"); adapter != nil {
 		t.Fatalf("no-CGO .sol adapter = %v, want unavailable", adapter)
 	}
+	if availability, ok := noCGOCapabilities()["svelte"]; !ok || availability.Parser || availability.CallGraph {
+		t.Fatalf("no-CGO Svelte availability = %+v, registered = %v; want explicitly unavailable", availability, ok)
+	}
+	if adapter := registry.AdapterFor("components/App.svelte"); adapter != nil {
+		t.Fatalf("no-CGO .svelte adapter = %v, want unavailable", adapter)
+	}
+	if availability, ok := noCGOCapabilities()["vue"]; !ok || availability.Parser || availability.CallGraph {
+		t.Fatalf("no-CGO Vue availability = %+v, registered = %v; want explicitly unavailable", availability, ok)
+	}
+	if adapter := registry.AdapterFor("components/App.vue"); adapter != nil {
+		t.Fatalf("no-CGO .vue adapter = %v, want unavailable", adapter)
+	}
+	if availability, ok := noCGOCapabilities()["astro"]; !ok || availability.Parser || availability.CallGraph {
+		t.Fatalf("no-CGO Astro availability = %+v, registered = %v; want explicitly unavailable", availability, ok)
+	}
+	if adapter := registry.AdapterFor("pages/index.astro"); adapter != nil {
+		t.Fatalf("no-CGO .astro adapter = %v, want unavailable", adapter)
+	}
+	if availability, ok := noCGOCapabilities()["bash"]; !ok || availability.Parser || availability.CallGraph {
+		t.Fatalf("no-CGO Bash availability = %+v, registered = %v; want explicitly unavailable", availability, ok)
+	}
+	if adapter := registry.AdapterFor("scripts/build.sh"); adapter != nil {
+		t.Fatalf("no-CGO .sh adapter = %v, want unavailable", adapter)
+	}
 	for _, capability := range registry.Capabilities() {
-		if capability.ID == "solidity" {
-			t.Fatalf("no-CGO registry advertised Solidity: %+v", capability)
+		if capability.ID == "solidity" || capability.ID == "svelte" || capability.ID == "vue" || capability.ID == "astro" || capability.ID == "bash" {
+			t.Fatalf("no-CGO registry advertised unavailable language: %+v", capability)
 		}
 	}
 	got := registry.SupportedLanguages()

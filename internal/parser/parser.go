@@ -69,6 +69,10 @@ var languageNames = map[string]string{
 	"solidity": "Solidity",
 	"svelte":   "Svelte",
 	"luau":     "Luau",
+	"vue":      "Vue", "astro": "Astro", "bash": "Bash",
+	"pascal": "Pascal",
+	"cfml":   "CFML", "cobol": "COBOL", "objc": "Objective-C",
+	"r": "R", "vbnet": "VB.NET",
 }
 
 type LanguageSupport struct {
