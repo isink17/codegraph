@@ -238,6 +238,11 @@ func TestSemanticResolutionEvidenceAcceptsOnlyCompleteBoundedCompilation(t *test
 	if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "contained output inventory") {
 		t.Fatalf("uncontained output accepted: %v", err)
 	}
+	a.Proof.OutputsContained = true
+	a.Proof.OutputFiles[0].Path = "outside/Hello.class"
+	if err := a.ValidateSemanticResolutionEvidence(a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "outside declared output roots") {
+		t.Fatalf("outside-root output accepted: %v", err)
+	}
 }
 
 func TestSemanticResolutionEvidenceRejectsEmptyOutputInventory(t *testing.T) {

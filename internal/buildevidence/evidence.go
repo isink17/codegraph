@@ -304,6 +304,9 @@ func (a Artifact) ValidateSemanticResolutionEvidence(currentFingerprint string) 
 		}
 		structural.Proof = &proof
 	}
+	// Structural validation independently checks output paths and hashes. The
+	// compiler-artifact inventory is intentionally separate: it identifies the
+	// compiler inputs, while OutputFiles identifies produced class outputs.
 	if err := structural.Validate(); err != nil {
 		return err
 	}
