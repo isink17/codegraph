@@ -1589,63 +1589,11 @@ func (s *Store) UpsertRepo(ctx context.Context, rootPath string) (graph.Repo, er
 		return graph.Repo{}, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	var currentID int64
-	currentErr := s.db.QueryRowContext(ctx, `SELECT id FROM repos WHERE canonical_path = ?`, canonical).Scan(&currentID)
-	if currentErr != nil && !errors.Is(currentErr, sql.ErrNoRows) {
-		return graph.Repo{}, currentErr
-	}
-	if currentErr == nil {
-		// The normal path below is atomic and preserves the current row. A
-		// historical alias row alongside it is an ambiguous installation, not a
-		// license to merge or delete data.
-		rows, err := s.db.QueryContext(ctx, `SELECT id, canonical_path FROM repos WHERE id <> ?`, currentID)
-		if err != nil {
-			return graph.Repo{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id int64
-			var stored string
-			if err := rows.Scan(&id, &stored); err != nil {
-				return graph.Repo{}, err
-			}
-			if candidate, err := CanonicalRepoPath(stored); err == nil && candidate == canonical {
-				return graph.Repo{}, fmt.Errorf("ambiguous repository identity: current row %d and historical row %d both match %q", currentID, id, rootPath)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return graph.Repo{}, err
-		}
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, root_path, canonical_path FROM repos WHERE canonical_path <> ?`, canonical)
+	match, found, err := s.findRepoByCanonicalPath(ctx, canonical)
 	if err != nil {
 		return graph.Repo{}, err
 	}
-	var match graph.Repo
-	for rows.Next() {
-		var candidate graph.Repo
-		if err := rows.Scan(&candidate.ID, &candidate.RootPath, &candidate.CanonicalPath); err != nil {
-			_ = rows.Close()
-			return graph.Repo{}, err
-		}
-		candidateCanonical, err := CanonicalRepoPath(candidate.CanonicalPath)
-		if err != nil || candidateCanonical != canonical {
-			continue
-		}
-		if match.ID != 0 {
-			_ = rows.Close()
-			return graph.Repo{}, fmt.Errorf("ambiguous repository identity: %q matches rows %d and %d", rootPath, match.ID, candidate.ID)
-		}
-		match = candidate
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return graph.Repo{}, err
-	}
-	if err := rows.Close(); err != nil {
-		return graph.Repo{}, err
-	}
-	if match.ID != 0 {
+	if found {
 		if _, err := s.db.ExecContext(ctx, `UPDATE repos SET root_path=?, canonical_path=?, updated_at=? WHERE id=?`, rootPath, canonical, now, match.ID); err != nil {
 			return graph.Repo{}, err
 		}
