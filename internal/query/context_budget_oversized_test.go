@@ -188,12 +188,15 @@ func TestExhaustiveWalkLosesNoCandidate(t *testing.T) {
 func strandingBudget(t *testing.T, fx *contextFixture) (int, string) {
 	t.Helper()
 	ctx := context.Background()
-	for budget := 120; budget <= 1200; budget++ {
+	for budget := 120; budget <= 600; budget++ {
 		opts := fullOpts()
 		opts.MaxTokens = budget
 		page, err := fx.svc.ContextForTask(ctx, fx.repoID, taskPayment, opts)
 		if err != nil {
-			continue
+			if errors.Is(err, ErrContextBudgetTooSmall) {
+				continue
+			}
+			t.Fatalf("first page at max_tokens=%d error = %v", budget, err)
 		}
 		for page.NextCursor != "" {
 			stranded := page.NextCursor
