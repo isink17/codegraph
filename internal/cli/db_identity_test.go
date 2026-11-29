@@ -123,3 +123,42 @@ func TestV2CustomDatabasePathUsesSameIdentityForCaseAlias(t *testing.T) {
 		t.Fatalf("case alias selected a different database: canonical=%q alias=%q", want, got)
 	}
 }
+
+func TestHistoricalAliasDatabaseIsDiscoveredByPhysicalIdentity(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	cfg := config.Config{DBDir: t.TempDir()}
+	historical := filepath.Join(cfg.DBDir, store.V2DBFileNameForRepo(alias))
+	s, err := store.Open(historical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRepo(context.Background(), alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := store.CanonicalRepoPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := dbPathForRepo(cfg, root, canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != historical {
+		t.Fatalf("historical database = %q, want %q", got, historical)
+	}
+	app, repo, _, err := openExistingApp(context.Background(), cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if repo.RootPath != alias {
+		t.Fatalf("historical repository row = %q, want %q", repo.RootPath, alias)
+	}
+}

@@ -2845,6 +2845,47 @@ func repoDBCompatibilityPaths(cfg config.Config, repoRoot, canonical string) ([]
 		}
 		paths = unique
 	}
+	if !config.IsRepoDBDir(cfg.DBDir) {
+		historical, err := historicalRepoDBPaths(cfg.DBDir, canonical)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, historical...)
+	}
+	return paths, nil
+}
+
+// historicalRepoDBPaths finds databases written under an older lexical alias.
+// It is a discovery-only fallback: candidates are opened read-only and matched
+// by their recorded repository identity before any caller can select them.
+func historicalRepoDBPaths(dbDir, canonical string) ([]string, error) {
+	entries, err := os.ReadDir(dbDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read repository database directory %q: %w", dbDir, err)
+	}
+	paths := make([]string, 0)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "codegraph.v2-") || !strings.HasSuffix(entry.Name(), ".sqlite") {
+			continue
+		}
+		path := filepath.Join(dbDir, entry.Name())
+		s, err := store.OpenReadOnly(path, store.OpenOptions{})
+		if err != nil {
+			continue
+		}
+		repo, found, repoErr := s.PrimaryRepo(context.Background())
+		_ = s.Close()
+		if repoErr != nil || !found {
+			continue
+		}
+		stored, err := store.CanonicalRepoPath(repo.CanonicalPath)
+		if err == nil && stored == canonical {
+			paths = append(paths, path)
+		}
+	}
 	return paths, nil
 }
 
@@ -2868,27 +2909,8 @@ func removeRepoDBFiles(cfg config.Config, repoRoot, canonical string) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	var existing string
-	for _, path := range paths {
-		st, statErr := os.Stat(path)
-		if statErr != nil {
-			if errors.Is(statErr, os.ErrNotExist) {
-				continue
-			}
-			return nil, fmt.Errorf("stat %s: %w", path, statErr)
-		}
-		if st.Size() == 0 {
-			continue
-		}
-		if existing != "" {
-			if prior, statErr := os.Stat(existing); statErr == nil && os.SameFile(prior, st) {
-				continue
-			}
-		}
-		if existing != "" {
-			return nil, fmt.Errorf("refusing destructive rebuild: ambiguous repository databases for %q: both %s and %s exist", repoRoot, existing, path)
-		}
-		existing = path
+	if _, err := selectExistingRepoDB(paths, repoRoot); err != nil {
+		return nil, fmt.Errorf("refusing destructive rebuild: %w", err)
 	}
 	removed := make([]string, 0, len(paths)*3)
 	seen := map[string]struct{}{}

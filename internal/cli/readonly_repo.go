@@ -79,6 +79,10 @@ func existingRepoDBPath(cfg config.Config, repoRoot, canonical string) (string, 
 	if err != nil {
 		return "", err
 	}
+	return selectExistingRepoDB(candidates, repoRoot)
+}
+
+func selectExistingRepoDB(candidates []string, repoRoot string) (string, error) {
 	var found string
 	for _, path := range candidates {
 		st, statErr := os.Stat(path)

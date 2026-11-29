@@ -1560,6 +1560,10 @@ func physicalPathSpelling(path string) (string, error) {
 		}
 		actual := ""
 		for _, entry := range entries {
+			entryInfo, err := entry.Info()
+			if err != nil || entryInfo.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
 			info, err := os.Stat(filepath.Join(current, entry.Name()))
 			if err == nil && os.SameFile(target, info) {
 				actual = entry.Name()
@@ -1585,6 +1589,39 @@ func (s *Store) UpsertRepo(ctx context.Context, rootPath string) (graph.Repo, er
 		return graph.Repo{}, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, root_path, canonical_path FROM repos WHERE canonical_path <> ?`, canonical)
+	if err != nil {
+		return graph.Repo{}, err
+	}
+	var match graph.Repo
+	for rows.Next() {
+		var candidate graph.Repo
+		if err := rows.Scan(&candidate.ID, &candidate.RootPath, &candidate.CanonicalPath); err != nil {
+			_ = rows.Close()
+			return graph.Repo{}, err
+		}
+		candidateCanonical, err := CanonicalRepoPath(candidate.CanonicalPath)
+		if err != nil || candidateCanonical != canonical {
+			continue
+		}
+		if match.ID != 0 {
+			_ = rows.Close()
+			return graph.Repo{}, fmt.Errorf("ambiguous repository identity: %q matches rows %d and %d", rootPath, match.ID, candidate.ID)
+		}
+		match = candidate
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return graph.Repo{}, err
+	}
+	if err := rows.Close(); err != nil {
+		return graph.Repo{}, err
+	}
+	if match.ID != 0 {
+		if _, err := s.db.ExecContext(ctx, `UPDATE repos SET root_path=?, canonical_path=?, updated_at=? WHERE id=?`, rootPath, canonical, now, match.ID); err != nil {
+			return graph.Repo{}, err
+		}
+	}
 	// A repository row created by this binary is born current: every token
 	// ever written against it will have been written by this binary, under
 	// these rules. The column's DEFAULT 0 is for the rows migration 013 found
