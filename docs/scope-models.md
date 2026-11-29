@@ -56,7 +56,7 @@ Malformed `use` declarations are skipped.
 
 Only the Rust module pass resolves Rust calls, and generic repository-wide matching never sees a Rust edge. Crate membership comes from primary evidence only:
 - Any `lib.rs` or `main.rs` is a crate root, identified by its full stored path. A matching basename never makes two roots the same crate.
-- Membership spreads through `mod` declarations to exactly one of `name.rs` or `name/mod.rs`.
+- Membership spreads through `mod` declarations to exactly one of `name.rs` or `name/mod.rs`. A `mod name;` inside inline modules is looked up one directory deeper per inline module, as rustc does (`mod m { mod sub; }` in `lib.rs` is `m/sub.rs`). Under an inline module with an attribute that may move or remove it, such as `#[path]` or `#[cfg]`, the declaration links no file.
 - Two candidate files, or a file claimed by two crates, prove nothing.
 - Stored membership is a cache, not proof. A file whose `mod` declaration disappears loses its membership.
 - Finding roots by directory prefix only decides which rows to load.
@@ -86,6 +86,8 @@ These stay unresolved:
 - paths into other crates or dependencies
 
 Macro invocations produce no call edges. `#[path]`, `cfg` and Cargo manifests are not read.
+
+No cfg predicate is evaluated, so code a cfg may remove binds no call. An item under `#[cfg]` or another unproven attribute, and a file, inline module, function, impl or trait body under an inner `#![cfg]` or a `#![cfg_attr]` that may expand to a cfg, is unproven. Calls into it, out of it, and through its imports and re-exports stay unresolved, even where caller and target share the same cfg; so do calls into a module file it declares. Its `use` declarations are still recorded as file imports. A cfg on a statement or block inside a function gates only the call site, not the caller or target, so such a call still binds. Other inner attributes, such as `#![cfg_attr(not(feature = "std"), no_std)]` or `#![allow]`, change nothing.
 
 An incremental update maps changed files to the crates they affect, clears every Rust binding in those crates, and re-decides all of their edges. Tests pin the result to a fresh index across added and removed `use`, `mod` and `pub use` declarations, aliases, renames, moves and visibility changes.
 
