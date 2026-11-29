@@ -159,3 +159,32 @@ func TestRepositoryScanLockInheritedOwnershipIsScopedAndExpires(t *testing.T) {
 		t.Fatalf("expired ownership bypassed a new owner: %v", err)
 	}
 }
+
+func TestRepositoryScanLockInheritedOwnershipKeepsEarlierLease(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	firstPath := filepath.Join(t.TempDir(), "first.sqlite")
+	secondPath := filepath.Join(t.TempDir(), "second.sqlite")
+	ctx, releaseFirst, err := AcquireRepositoryScan(ctx, firstPath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseFirst()
+	ctx, releaseSecond, err := AcquireRepositoryScan(ctx, secondPath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseSecond()
+
+	if _, release, err := AcquireRepositoryScan(ctx, firstPath, root); err != nil {
+		t.Fatalf("earlier lease was not inherited: %v", err)
+	} else {
+		release()
+	}
+	if _, release, err := AcquireRepositoryScan(context.Background(), firstPath, root); !errors.Is(err, ErrScanActive) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("earlier lease was not held: %v", err)
+	}
+}

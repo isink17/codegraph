@@ -13,6 +13,7 @@ import (
 type repositoryScanKey struct{}
 type repositoryScanLease struct {
 	database, repository string
+	parent               *repositoryScanLease
 	released             atomic.Bool
 }
 
@@ -53,8 +54,10 @@ func AcquireRepositoryScan(ctx context.Context, dbPath, root string) (context.Co
 	if err != nil {
 		return ctx, nil, err
 	}
-	if held, ok := ctx.Value(repositoryScanKey{}).(*repositoryScanLease); ok && held.database == dbPath && held.repository == canonical && !held.released.Load() {
-		return ctx, func() {}, nil
+	for held, ok := ctx.Value(repositoryScanKey{}).(*repositoryScanLease); ok && held != nil; held = held.parent {
+		if held.database == dbPath && held.repository == canonical && !held.released.Load() {
+			return ctx, func() {}, nil
+		}
 	}
 	name := fmt.Sprintf("%s.writer-%x.lock", dbPath, sha256.Sum256([]byte(canonical)))
 	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o644)
@@ -70,10 +73,19 @@ func AcquireRepositoryScan(ctx context.Context, dbPath, root string) (context.Co
 		_ = f.Close()
 		return ctx, nil, fmt.Errorf("%w: index/update already owns repository %q; retry after it finishes", ErrScanActive, canonical)
 	}
-	lease := &repositoryScanLease{database: dbPath, repository: canonical}
+	lease := &repositoryScanLease{
+		database:   dbPath,
+		repository: canonical,
+		parent:     leaseFromContext(ctx),
+	}
 	return context.WithValue(ctx, repositoryScanKey{}, lease), func() {
 		if !lease.released.Swap(true) {
 			releaseScanLockFile(f)
 		}
 	}, nil
+}
+
+func leaseFromContext(ctx context.Context) *repositoryScanLease {
+	lease, _ := ctx.Value(repositoryScanKey{}).(*repositoryScanLease)
+	return lease
 }
