@@ -232,7 +232,8 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) (rpcResponse, bool)
 					"version": version.Current(),
 				},
 				"capabilities": map[string]any{
-					"tools": map[string]any{},
+					"tools":     map[string]any{},
+					"resources": map[string]any{},
 				},
 			},
 		}, true
@@ -243,6 +244,10 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) (rpcResponse, bool)
 		// a first-class event and every repeat call is counted again.
 		s.usage.RecordToolsList(len(req.Params), s.toolDefinitionsBytes())
 		return rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": s.toolDefinitions()}}, true
+	case "resources/list":
+		return s.listResources(req.ID)
+	case "resources/read":
+		return s.readResource(ctx, req.ID, req.Params)
 	case "tools/call":
 		var params struct {
 			Name      string          `json:"name"`
@@ -298,6 +303,62 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) (rpcResponse, bool)
 		fmt.Fprintf(s.errOut, "codegraph: unhandled MCP method: %s\n", req.Method)
 		return rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32601, Message: "method not found"}}, true
 	}
+}
+
+const resourceSchemaVersion = "codegraph.resource/v1"
+
+func (s *Server) listResources(id any) (rpcResponse, bool) {
+	if s.store == nil || s.repoID == 0 {
+		return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: -32002, Message: s.notIndexedError().Error()}}, true
+	}
+	base := fmt.Sprintf("codegraph://repository/%d", s.repoID)
+	resources := []map[string]any{
+		{"uri": base + "/metadata", "name": "repository-metadata", "description": "Current indexed repository identity and resource schema.", "mimeType": "application/json"},
+		{"uri": base + "/freshness", "name": "repository-freshness", "description": "Authoritative persisted scan and watcher freshness state.", "mimeType": "application/json"},
+		{"uri": base + "/capabilities", "name": "repository-capabilities", "description": "Persisted repository and language graph capabilities.", "mimeType": "application/json"},
+	}
+	return rpcResponse{JSONRPC: "2.0", ID: id, Result: map[string]any{"resources": resources}}, true
+}
+
+func (s *Server) readResource(ctx context.Context, id any, raw json.RawMessage) (rpcResponse, bool) {
+	var params struct {
+		URI string `json:"uri"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil || params.URI == "" {
+		return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: -32602, Message: "resources/read requires a non-empty uri"}}, true
+	}
+	prefix := fmt.Sprintf("codegraph://repository/%d/", s.repoID)
+	if s.store == nil || s.repoID == 0 {
+		return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: -32002, Message: s.notIndexedError().Error()}}, true
+	}
+	if !strings.HasPrefix(params.URI, prefix) || strings.Contains(params.URI[len(prefix):], "/") {
+		return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: -32002, Message: "unknown resource uri"}}, true
+	}
+	kind := strings.TrimPrefix(params.URI, prefix)
+	var value any
+	var err error
+	switch kind {
+	case "metadata":
+		stats, e := s.store.Stats(ctx, s.repoID)
+		err = e
+		if e == nil {
+			value = map[string]any{"repository_id": s.repoID, "indexed": true, "languages": stats.Languages}
+		}
+	case "freshness":
+		value, err = s.store.FreshnessStatus(ctx, s.repoID)
+	case "capabilities":
+		value, err = s.store.GraphCapability(ctx, s.repoID)
+	default:
+		return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: -32002, Message: "unknown resource uri"}}, true
+	}
+	if err != nil {
+		return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: -32002, Message: err.Error()}}, true
+	}
+	data, err := json.Marshal(map[string]any{"schema": resourceSchemaVersion, "data": value})
+	if err != nil {
+		return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: -32603, Message: err.Error()}}, true
+	}
+	return rpcResponse{JSONRPC: "2.0", ID: id, Result: map[string]any{"contents": []map[string]any{{"uri": params.URI, "mimeType": "application/json", "text": string(data)}}}}, true
 }
 
 // callTool validates one tool call and answers it as the JSON success envelope.
