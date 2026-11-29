@@ -1519,9 +1519,55 @@ func CanonicalRepoPath(path string) (string, error) {
 	}
 	eval, err := filepath.EvalSymlinks(abs)
 	if err == nil {
-		return filepath.Clean(eval), nil
+		abs = eval
 	}
-	return filepath.Clean(abs), nil
+	return physicalPathSpelling(filepath.Clean(abs)), nil
+}
+
+// physicalPathSpelling recovers the spelling stored by the filesystem for an
+// existing path. EvalSymlinks resolves links but does not normalize case on
+// case-insensitive filesystems, which would give physical aliases different
+// database identities.
+func physicalPathSpelling(path string) string {
+	volume := filepath.VolumeName(path)
+	rest := strings.TrimPrefix(path, volume)
+	separator := string(filepath.Separator)
+	current := volume
+	if strings.HasPrefix(rest, separator) {
+		current += separator
+		rest = strings.TrimLeft(rest, separator)
+	}
+	for _, part := range strings.Split(rest, separator) {
+		if part == "" || part == "." {
+			continue
+		}
+		candidate := filepath.Join(current, part)
+		target, err := os.Stat(candidate)
+		if err != nil {
+			return path
+		}
+		entries, err := os.ReadDir(current)
+		if err != nil {
+			return path
+		}
+		actual := part
+		for _, entry := range entries {
+			if entry.Name() == part {
+				actual = entry.Name()
+				break
+			}
+			if !strings.EqualFold(entry.Name(), part) {
+				continue
+			}
+			info, err := os.Stat(filepath.Join(current, entry.Name()))
+			if err == nil && os.SameFile(target, info) {
+				actual = entry.Name()
+				break
+			}
+		}
+		current = filepath.Join(current, actual)
+	}
+	return current
 }
 
 func V2DBFileNameForRepo(repoRoot string) string {

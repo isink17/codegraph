@@ -78,3 +78,48 @@ func TestV2RemovalLeavesLegacyArtifacts(t *testing.T) {
 		}
 	}
 }
+func TestV2CustomDatabasePathUsesSameIdentityForCaseAlias(t *testing.T) {
+	parent := t.TempDir()
+	repoRoot := filepath.Join(parent, "casealias")
+	if err := os.Mkdir(repoRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "CASEALIAS")
+	if alias == repoRoot {
+		t.Fatal("case alias must use a distinct spelling")
+	}
+	if _, err := os.Stat(alias); err != nil {
+		t.Skipf("filesystem is case-sensitive or alias unavailable: %v", err)
+	}
+	originalInfo, err := os.Stat(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasInfo, err := os.Stat(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(originalInfo, aliasInfo) {
+		t.Skip("case alias is not the same physical directory")
+	}
+	canonical, err := store.CanonicalRepoPath(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasCanonical, err := store.CanonicalRepoPath(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{DBDir: filepath.Join(t.TempDir(), "db")}
+	want, err := repoDBPathsForRepo(cfg, repoRoot, canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repoDBPathsForRepo(cfg, alias, aliasCanonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 1 || len(got) != 1 || want[0] != got[0] {
+		t.Fatalf("case alias selected a different database: canonical=%q alias=%q", want, got)
+	}
+}
