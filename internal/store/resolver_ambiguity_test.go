@@ -25,6 +25,19 @@ type ambiguityScenario struct {
 	build func(t *testing.T, f *gateFixture) (edgeID, wantDstID int64, srcPath, targetName string)
 }
 
+func TestUniqueResolverNames(t *testing.T) {
+	got := uniqueResolverNames([]string{"alpha", "beta", "alpha", "", "beta"})
+	want := []string{"alpha", "beta", ""}
+	if len(got) != len(want) {
+		t.Fatalf("uniqueResolverNames() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("uniqueResolverNames() = %v, want %v", got, want)
+		}
+	}
+}
+
 func ambiguityScenarios() []ambiguityScenario {
 	return []ambiguityScenario{
 		{
