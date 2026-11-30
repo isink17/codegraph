@@ -41,7 +41,7 @@ func (syntheticAdapter) Language() string { return "lp2synthetic" }
 func (syntheticAdapter) Supports(path string) bool {
 	return strings.HasSuffix(strings.ToLower(path), ".syn")
 }
-func (syntheticAdapter) Extensions() []string { return []string{" SYN ", ".syn"} }
+func (syntheticAdapter) Extensions() []string { return []string{" SYN ", ".syn", " SYNTHETIC ", " "} }
 func (syntheticAdapter) Profile() Profile {
 	return Profile{ID: "synthetic:lp2synthetic:v1", SemanticEpoch: 1}
 }
@@ -55,12 +55,17 @@ func (a syntheticAdapter) Parse(_ context.Context, path string, _ []byte) (graph
 
 func TestSyntheticAdapterExercisesRegistryContract(t *testing.T) {
 	registry := NewRegistry(syntheticAdapter{})
-	adapter := registry.AdapterFor("EXAMPLE.SYN")
+	adapter := registry.AdapterFor("EXAMPLE.SYNTHETIC")
 	if adapter == nil || adapter.Language() != "lp2synthetic" {
 		t.Fatalf("AdapterFor() = %v, want synthetic adapter", adapter)
 	}
 	if got := registry.ExtensionCollisions(); len(got) != 0 {
 		t.Fatalf("ExtensionCollisions() = %v", got)
+	}
+	wantExtensions := []string{".syn", ".synthetic"}
+	supported := registry.SupportedLanguages()
+	if len(supported) != 1 || !reflect.DeepEqual(supported[0].Extensions, wantExtensions) {
+		t.Fatalf("SupportedLanguages() = %+v, want extensions %v", supported, wantExtensions)
 	}
 	profile, ok := registry.ProfileForLanguage(adapter.Language())
 	if !ok || profile.ID != "synthetic:lp2synthetic:v1" || profile.SemanticEpoch != 1 || profile.EmitsCallEdges {
@@ -78,8 +83,12 @@ func TestSyntheticAdapterExercisesRegistryContract(t *testing.T) {
 		t.Fatalf("unresolved reference fabricated a target: %+v", parsed.References)
 	}
 	capabilities := registry.Capabilities()
-	if len(capabilities) != 1 || capabilities[0].CallResolution != nil || capabilities[0].ImportResolution != nil || capabilities[0].TypeResolution != nil {
-		t.Fatalf("unknown capability dimensions were asserted: %+v", capabilities)
+	if len(capabilities) != 1 || !reflect.DeepEqual(capabilities[0].Extensions, wantExtensions) {
+		t.Fatalf("Capabilities() = %+v, want extensions %v", capabilities, wantExtensions)
+	}
+	capability := capabilities[0]
+	if capability.Calls == nil || *capability.Calls || capability.CallResolution != nil || capability.ImportResolution != nil || capability.TypeResolution != nil {
+		t.Fatalf("symbols-only capability = %+v", capability)
 	}
 }
 
@@ -92,7 +101,7 @@ func TestRegistryAdapterWithoutProfileIsReported(t *testing.T) {
 		t.Fatal("ProfileForLanguage() returned a profile for an adapter that declares none")
 	}
 	capabilities := registry.Capabilities()
-	if len(capabilities) != 1 || !capabilities[0].Parser || capabilities[0].ParserProfile != "" || capabilities[0].Symbols != nil {
+	if len(capabilities) != 1 || !capabilities[0].Parser || capabilities[0].ParserProfile != "" || capabilities[0].Symbols != nil || capabilities[0].Calls != nil {
 		t.Fatalf("capability without parser profile = %+v, want parser available and profile-dependent dimensions unknown", capabilities)
 	}
 }

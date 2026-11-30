@@ -2,11 +2,17 @@
 
 package treesitter
 
-import "github.com/isink17/codegraph/internal/parser"
+import (
+	"strconv"
 
-// Profiles for the tree-sitter adapters. Every one of them builds a call
-// graph, which is the capability the non-cgo fallbacks lose for nine of these
-// languages. See parser.Profile for when to bump a version suffix.
+	"github.com/isink17/codegraph/internal/parser"
+)
+
+// See parser.Profile for when to bump a tree-sitter profile version.
+func treeSitterProfile(language string, version int, emitsCallEdges bool) parser.Profile {
+	id := "treesitter:" + language + ":v" + strconv.Itoa(version)
+	return parser.NewProfile(language, id, emitsCallEdges)
+}
 
 // Go v2 records initializer calls on local bindings, single function result
 // types, and edges for selector calls made directly on a call result. v3
@@ -17,7 +23,7 @@ import "github.com/isink17/codegraph/internal/parser"
 // const spec (`var a, b int`), not only the first, and no longer records a var
 // or const declared in a function literal that initializes a package value.
 func (a *GoAdapter) Profile() parser.Profile {
-	return parser.NewProfile("go", "treesitter:go:v6", true)
+	return treeSitterProfile(a.Language(), 6, true)
 }
 
 // HCL v2 reads references inside operators. Its relationship graph is its
@@ -26,34 +32,34 @@ func (a *GoAdapter) Profile() parser.Profile {
 // and a non-cgo reindex, which records no references, is refused as the
 // downgrade it is.
 func (a *HCLAdapter) Profile() parser.Profile {
-	return parser.NewProfile("hcl", "treesitter:hcl:v3", true)
+	return treeSitterProfile(a.Language(), 3, true)
 }
 
 // Lua v2 parses with the vendored tree-sitter-grammars v0.3.0 grammar: goto,
 // labels and <const>/<close> locals parse, so such files can bind calls, and
 // bracket callees (`t[k]()`) no longer get a concatenated name.
 func (a *LuaAdapter) Profile() parser.Profile {
-	return parser.NewProfile("lua", "treesitter:lua:v4", true)
+	return treeSitterProfile(a.Language(), 4, true)
 }
 
 // Scala v4 records declarations, imports and call references, and call edges
 // only for bare calls proven to reach a local def of the same file; see
 // ScalaAdapter.
 func (a *ScalaAdapter) Profile() parser.Profile {
-	return parser.NewProfile("scala", "treesitter:scala:v4", true)
+	return treeSitterProfile(a.Language(), 4, true)
 }
 
 // Dart v2 parses with the regenerated grammar. v3 adds local function
 // symbols and call edges for the bare calls lexical scoping proves; see
 // dartLexicalCalls.
 func (a *DartAdapter) Profile() parser.Profile {
-	return parser.NewProfile("dart", "treesitter:dart:v3", true)
+	return treeSitterProfile(a.Language(), 3, true)
 }
 
 // Solidity v1 records syntax-proven declarations, imports and call references.
 // Calls remain references only: this adapter emits no call edges or resolutions.
 func (a *SolidityAdapter) Profile() parser.Profile {
-	return parser.NewProfile("solidity", "treesitter:solidity:v1", false)
+	return treeSitterProfile(a.Language(), 1, false)
 }
 
 // Python v2 reads Unicode names (PEP 3131) in the import and local-binding
@@ -66,7 +72,7 @@ func (a *SolidityAdapter) Profile() parser.Profile {
 // records lambdas in a def header's defaults, bodies on a header line and
 // class-body bindings. v7 matches a method header's names by their NFKC form. v8 records global/nonlocal names, `del` targets, rebound and decorated class-body names. v9 records decorated module functions and literal module/member writes as negative binding evidence.
 func (a *PythonAdapter) Profile() parser.Profile {
-	return parser.NewProfile("python", "treesitter:python:v9", true)
+	return treeSitterProfile(a.Language(), 9, true)
 }
 
 // Java v14 marks a call whose receiver is a field the calling class declares
@@ -106,39 +112,39 @@ func (a *PythonAdapter) Profile() parser.Profile {
 // key. v2 persists direct AST argument counts on method-invocation edges.
 func (a *JavaAdapter) Profile() parser.Profile {
 	if a.legacyPackage {
-		return parser.NewProfile("java", "treesitter:java:v2", true)
+		return treeSitterProfile(a.Language(), 2, true)
 	}
 	if a.legacyArity {
-		return parser.NewProfile("java", "treesitter:java:v3", true)
+		return treeSitterProfile(a.Language(), 3, true)
 	}
 	if a.legacyNestedScope {
-		return parser.NewProfile("java", "treesitter:java:v4", true)
+		return treeSitterProfile(a.Language(), 4, true)
 	}
 	if a.legacyGenericConstruction {
-		return parser.NewProfile("java", "treesitter:java:v5", true)
+		return treeSitterProfile(a.Language(), 5, true)
 	}
 	if a.legacyOwnMember {
-		return parser.NewProfile("java", "treesitter:java:v6", true)
+		return treeSitterProfile(a.Language(), 6, true)
 	}
 	if a.legacyLineOnly {
-		return parser.NewProfile("java", "treesitter:java:v7", true)
+		return treeSitterProfile(a.Language(), 7, true)
 	}
 	if a.legacyNoInherited {
-		return parser.NewProfile("java", "treesitter:java:v8", true)
+		return treeSitterProfile(a.Language(), 8, true)
 	}
 	if a.legacyImportText {
-		return parser.NewProfile("java", "treesitter:java:v9", true)
+		return treeSitterProfile(a.Language(), 9, true)
 	}
 	if a.legacyCallSupertype {
-		return parser.NewProfile("java", "treesitter:java:v10", true)
+		return treeSitterProfile(a.Language(), 10, true)
 	}
 	if a.legacyReceiverType {
-		return parser.NewProfile("java", "treesitter:java:v12", true)
+		return treeSitterProfile(a.Language(), 12, true)
 	}
 	if a.legacyFieldReceiver {
-		return parser.NewProfile("java", "treesitter:java:v13", true)
+		return treeSitterProfile(a.Language(), 13, true)
 	}
-	return parser.NewProfile("java", "treesitter:java:v14", true)
+	return treeSitterProfile(a.Language(), 14, true)
 }
 
 // Kotlin v15 records Kotlin call arity and primary-constructor evidence for
@@ -167,13 +173,13 @@ func (a *JavaAdapter) Profile() parser.Profile {
 func (a *KotlinAdapter) Profile() parser.Profile {
 	switch a.legacy {
 	case 6:
-		return parser.NewProfile("kotlin", "treesitter:kotlin:v6", true)
+		return treeSitterProfile(a.Language(), 6, true)
 	case 8:
-		return parser.NewProfile("kotlin", "treesitter:kotlin:v8", true)
+		return treeSitterProfile(a.Language(), 8, true)
 	case 9:
-		return parser.NewProfile("kotlin", "treesitter:kotlin:v9", true)
+		return treeSitterProfile(a.Language(), 9, true)
 	}
-	return parser.NewProfile("kotlin", "treesitter:kotlin:v15", true)
+	return treeSitterProfile(a.Language(), 15, true)
 }
 
 // C# v5 reads using directives from their syntax tokens: a namespace whose
@@ -183,12 +189,12 @@ func (a *KotlinAdapter) Profile() parser.Profile {
 // when an inherited member may preempt a using static directive.
 func (a *CSharpAdapter) Profile() parser.Profile {
 	if a.legacyImportText {
-		return parser.NewProfile("csharp", "treesitter:csharp:v4", true)
+		return treeSitterProfile(a.Language(), 4, true)
 	}
 	if a.legacyNoBaseList {
-		return parser.NewProfile("csharp", "treesitter:csharp:v5", true)
+		return treeSitterProfile(a.Language(), 5, true)
 	}
-	return parser.NewProfile("csharp", "treesitter:csharp:v6", true)
+	return treeSitterProfile(a.Language(), 6, true)
 }
 
 // TypeScript v2 marks a call whose first name a parameter, local, catch
@@ -196,7 +202,7 @@ func (a *CSharpAdapter) Profile() parser.Profile {
 // unchanged bytes persist a different edge evidence, so every TypeScript file
 // has to reach the parser again.
 func (a *TypeScriptAdapter) Profile() parser.Profile {
-	return parser.NewProfile("typescript", "treesitter:typescript:v2", true)
+	return treeSitterProfile(a.Language(), 2, true)
 }
 
 // Rust v7 reads an inner #![cfg] (or a cfg_attr that may expand to one) on a
@@ -223,7 +229,7 @@ func (a *TypeScriptAdapter) Profile() parser.Profile {
 // directory. Unchanged bytes persist a different row, and the resolver joins
 // the new spelling exactly, so every Rust file has to reach the parser again.
 func (a *RustAdapter) Profile() parser.Profile {
-	return parser.NewProfile("rust", "treesitter:rust:v7", true)
+	return treeSitterProfile(a.Language(), 7, true)
 }
 
 // Ruby v7 emits an argument-less bare identifier inside a method as an
@@ -257,13 +263,13 @@ func (a *RustAdapter) Profile() parser.Profile {
 // otherwise a repository indexed under v2 would keep edges this parser refuses
 // to emit and never reparse.
 func (a *RubyAdapter) Profile() parser.Profile {
-	return parser.NewProfile("ruby", "treesitter:ruby:v7", true)
+	return treeSitterProfile(a.Language(), 7, true)
 }
 func (a *SwiftAdapter) Profile() parser.Profile {
-	return parser.NewProfile("swift", "treesitter:swift:v7", true)
+	return treeSitterProfile(a.Language(), 7, true)
 }
 func (a *PHPAdapter) Profile() parser.Profile {
-	return parser.NewProfile("php", "treesitter:php:v4", true)
+	return treeSitterProfile(a.Language(), 4, true)
 }
 
 // C++ v2 no longer marks a static member function defined in its class body
@@ -271,5 +277,5 @@ func (a *PHPAdapter) Profile() parser.Profile {
 // Metal/CUDA preprocessing and routes their file extensions through this
 // adapter; CUDA-bearing ordinary C++ headers are reparsed as well.
 func (a *CppAdapter) Profile() parser.Profile {
-	return parser.NewProfile("cpp", "treesitter:cpp:v3", true)
+	return treeSitterProfile(a.Language(), 3, true)
 }
