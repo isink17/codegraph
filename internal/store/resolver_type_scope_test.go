@@ -30,6 +30,41 @@ func newTypeScopeFixture(t *testing.T) *typeScopeFixture {
 	return &typeScopeFixture{newGateFixture(t)}
 }
 
+func TestResolverTypeScopeInvalidationUsesBareSpellings(t *testing.T) {
+	for _, spelling := range []string{"Client", "models.Client", "models/Client", "models:Client", ""} {
+		t.Run(spelling, func(t *testing.T) {
+			f := newTypeScopeFixture(t)
+			src := f.file(t, "caller.py", "python")
+			caller := f.symbolKind(t, src, "run", "caller.run", "function", "python")
+			dst := f.file(t, "models.py", "python")
+			target := f.class(t, dst, "Client", "models.Client", "python")
+			edge := f.edge(t, src, caller, spelling)
+			if _, err := f.store.db.ExecContext(f.ctx,
+				`UPDATE edges SET dst_symbol_id = ?, resolution_strategy = 'exact_name' WHERE id = ?`,
+				target, edge); err != nil {
+				t.Fatal(err)
+			}
+			affected := map[int64]struct{}{src: {}}
+			bare := spelling == "Client"
+			names, err := typeScopeEdgeNames(f.ctx, f.store.db, f.repoID, affected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (bare && (len(names) != 1 || names[0] != spelling)) || (!bare && len(names) != 0) {
+				t.Fatalf("typeScopeEdgeNames() = %q for %q", names, spelling)
+			}
+			cleared, err := f.store.clearOutOfScopeTypeBindings(f.ctx, f.store.db, f.repoID, affected, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id, bound := f.dstSymbolID(t, edge); bare && (cleared != 1 || bound) ||
+				!bare && (cleared != 0 || !bound || id != target) {
+				t.Fatalf("cleared %d edges, destination = %d (bound %t) for %q", cleared, id, bound, spelling)
+			}
+		})
+	}
+}
+
 func TestFileIDsByPathsUsesCanonicalPaths(t *testing.T) {
 	f := newTypeScopeFixture(t)
 	b := f.file(t, "pkg/b.py", "python")

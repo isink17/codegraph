@@ -834,9 +834,7 @@ func typeScopeEdgeNames(ctx context.Context, q queryContexter, repoID int64, fil
 			WHERE e.repo_id = ?
 			  AND e.file_id IN (`+strings.TrimRight(strings.Repeat("?,", len(chunk)), ",")+`)
 			  AND e.dst_name != ''
-			  AND instr(e.dst_name, '.') = 0
-			  AND instr(e.dst_name, '/') = 0
-			  AND instr(e.dst_name, ':') = 0
+			  AND NOT `+sqlNotBareName("e.dst_name")+`
 			  AND (e.dst_symbol_id IS NULL OR `+sqlBareNameScopeCoversKind("t")+`)
 			ORDER BY e.dst_name
 		`, args...)
@@ -994,9 +992,7 @@ func (s *Store) clearOutOfScopeTypeBindings(
 		JOIN symbols t ON t.id = e.dst_symbol_id
 		WHERE e.repo_id = ?
 		  AND e.dst_name != ''
-		  AND instr(e.dst_name, '.') = 0
-		  AND instr(e.dst_name, '/') = 0
-		  AND instr(e.dst_name, ':') = 0
+		  AND NOT ` + sqlNotBareName("e.dst_name") + `
 		  AND f.language IN ` + typeScopeGatedLanguagesSQL + `
 		  AND ` + sqlBareNameScopeCoversKind("t") + `
 		  AND t.file_id <> e.file_id
