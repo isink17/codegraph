@@ -96,12 +96,9 @@ func NewRegistry(adapters ...Adapter) *Registry {
 			continue
 		}
 		for _, ext := range provider.Extensions() {
-			normalized := strings.ToLower(strings.TrimSpace(ext))
+			normalized := normalizeExtension(ext)
 			if normalized == "" {
 				continue
-			}
-			if !strings.HasPrefix(normalized, ".") {
-				normalized = "." + normalized
 			}
 			if existing, exists := byExt[normalized]; !exists {
 				byExt[normalized] = adapter
@@ -351,6 +348,14 @@ func (r *Registry) ExtensionCollisions() []ExtensionCollision {
 	return out
 }
 
+func normalizeExtension(extension string) string {
+	extension = strings.ToLower(strings.TrimSpace(extension))
+	if extension != "" && !strings.HasPrefix(extension, ".") {
+		extension = "." + extension
+	}
+	return extension
+}
+
 func (r *Registry) SupportedLanguages() []LanguageSupport {
 	out := make([]LanguageSupport, 0, len(r.adapters))
 	for _, adapter := range r.adapters {
@@ -362,12 +367,9 @@ func (r *Registry) SupportedLanguages() []LanguageSupport {
 		if provider, ok := adapter.(ExtensionProvider); ok {
 			extSet := map[string]struct{}{}
 			for _, ext := range provider.Extensions() {
-				normalized := strings.ToLower(strings.TrimSpace(ext))
+				normalized := normalizeExtension(ext)
 				if normalized == "" {
 					continue
-				}
-				if !strings.HasPrefix(normalized, ".") {
-					normalized = "." + normalized
 				}
 				extSet[normalized] = struct{}{}
 			}
