@@ -1518,10 +1518,64 @@ func CanonicalRepoPath(path string) (string, error) {
 		return "", err
 	}
 	eval, err := filepath.EvalSymlinks(abs)
-	if err == nil {
-		return filepath.Clean(eval), nil
+	if err != nil {
+		// A genuinely missing path is intentionally kept lexical so callers can
+		// create it later. Existing-but-unresolvable paths must fail closed: a
+		// fallback spelling could select a second database for the same repo.
+		if _, lstatErr := os.Lstat(abs); lstatErr == nil {
+			return "", fmt.Errorf("resolve physical repository path %q: %w", path, err)
+		} else if !errors.Is(lstatErr, fs.ErrNotExist) {
+			return "", fmt.Errorf("inspect repository path %q: %w", path, lstatErr)
+		}
+		return filepath.Clean(abs), nil
 	}
-	return filepath.Clean(abs), nil
+	return physicalPathSpelling(filepath.Clean(eval))
+}
+
+// physicalPathSpelling recovers the spelling stored by the filesystem for an
+// existing path. EvalSymlinks resolves links but does not normalize case on
+// case-insensitive filesystems, which would give physical aliases different
+// database identities.
+func physicalPathSpelling(path string) (string, error) {
+	volume := filepath.VolumeName(path)
+	rest := strings.TrimPrefix(path, volume)
+	separator := string(filepath.Separator)
+	current := volume
+	if strings.HasPrefix(rest, separator) {
+		current += separator
+		rest = strings.TrimLeft(rest, separator)
+	}
+	for _, part := range strings.Split(rest, separator) {
+		if part == "" || part == "." {
+			continue
+		}
+		candidate := filepath.Join(current, part)
+		target, err := os.Stat(candidate)
+		if err != nil {
+			return "", fmt.Errorf("stat physical path component %q: %w", candidate, err)
+		}
+		entries, err := os.ReadDir(current)
+		if err != nil {
+			return "", fmt.Errorf("read physical path parent %q: %w", current, err)
+		}
+		actual := ""
+		for _, entry := range entries {
+			entryInfo, err := entry.Info()
+			if err != nil || entryInfo.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			info, err := os.Stat(filepath.Join(current, entry.Name()))
+			if err == nil && os.SameFile(target, info) {
+				actual = entry.Name()
+				break
+			}
+		}
+		if actual == "" {
+			return "", fmt.Errorf("physical path component %q disappeared during identity resolution", candidate)
+		}
+		current = filepath.Join(current, actual)
+	}
+	return current, nil
 }
 
 func V2DBFileNameForRepo(repoRoot string) string {
@@ -1535,6 +1589,15 @@ func (s *Store) UpsertRepo(ctx context.Context, rootPath string) (graph.Repo, er
 		return graph.Repo{}, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	match, found, err := s.findRepoByCanonicalPath(ctx, canonical)
+	if err != nil {
+		return graph.Repo{}, err
+	}
+	if found {
+		if _, err := s.db.ExecContext(ctx, `UPDATE repos SET root_path=?, canonical_path=?, updated_at=? WHERE id=?`, rootPath, canonical, now, match.ID); err != nil {
+			return graph.Repo{}, err
+		}
+	}
 	// A repository row created by this binary is born current: every token
 	// ever written against it will have been written by this binary, under
 	// these rules. The column's DEFAULT 0 is for the rows migration 013 found

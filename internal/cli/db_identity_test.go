@@ -78,3 +78,87 @@ func TestV2RemovalLeavesLegacyArtifacts(t *testing.T) {
 		}
 	}
 }
+func TestV2CustomDatabasePathUsesSameIdentityForCaseAlias(t *testing.T) {
+	parent := t.TempDir()
+	repoRoot := filepath.Join(parent, "casealias")
+	if err := os.Mkdir(repoRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "CASEALIAS")
+	if alias == repoRoot {
+		t.Fatal("case alias must use a distinct spelling")
+	}
+	if _, err := os.Stat(alias); err != nil {
+		t.Skipf("filesystem is case-sensitive or alias unavailable: %v", err)
+	}
+	originalInfo, err := os.Stat(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasInfo, err := os.Stat(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(originalInfo, aliasInfo) {
+		t.Skip("case alias is not the same physical directory")
+	}
+	canonical, err := store.CanonicalRepoPath(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasCanonical, err := store.CanonicalRepoPath(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{DBDir: filepath.Join(t.TempDir(), "db")}
+	want, err := repoDBPathsForRepo(cfg, repoRoot, canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repoDBPathsForRepo(cfg, alias, aliasCanonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 1 || len(got) != 1 || want[0] != got[0] {
+		t.Fatalf("case alias selected a different database: canonical=%q alias=%q", want, got)
+	}
+}
+
+func TestHistoricalAliasDatabaseIsDiscoveredByPhysicalIdentity(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	cfg := config.Config{DBDir: t.TempDir()}
+	historical := filepath.Join(cfg.DBDir, store.V2DBFileNameForRepo(alias))
+	s, err := store.Open(historical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRepo(context.Background(), alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := store.CanonicalRepoPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := dbPathForRepo(cfg, root, canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != historical {
+		t.Fatalf("historical database = %q, want %q", got, historical)
+	}
+	app, repo, _, err := openExistingApp(context.Background(), cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if repo.RootPath != alias {
+		t.Fatalf("historical repository row = %q, want %q", repo.RootPath, alias)
+	}
+}

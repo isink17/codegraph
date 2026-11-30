@@ -112,17 +112,39 @@ func (s *Store) FindRepo(ctx context.Context, rootPath string) (graph.Repo, bool
 	if err != nil {
 		return graph.Repo{}, false, err
 	}
-	var repo graph.Repo
-	err = s.db.QueryRowContext(ctx, `
+	return s.findRepoByCanonicalPath(ctx, canonical)
+}
+
+// findRepoByCanonicalPath resolves both current and historical physical
+// spellings without changing the database. More than one match is ambiguous:
+// choosing one would make a read-only lookup depend on row order.
+func (s *Store) findRepoByCanonicalPath(ctx context.Context, canonical string) (graph.Repo, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, root_path, canonical_path
 		FROM repos
-		WHERE canonical_path = ?
-	`, canonical).Scan(&repo.ID, &repo.RootPath, &repo.CanonicalPath)
-	if errors.Is(err, sql.ErrNoRows) {
-		return graph.Repo{}, false, nil
-	}
+		ORDER BY id ASC
+	`)
 	if err != nil {
 		return graph.Repo{}, false, err
 	}
-	return repo, true, nil
+	defer rows.Close()
+	var repo graph.Repo
+	for rows.Next() {
+		var candidate graph.Repo
+		if err := rows.Scan(&candidate.ID, &candidate.RootPath, &candidate.CanonicalPath); err != nil {
+			return graph.Repo{}, false, err
+		}
+		candidateCanonical, err := CanonicalRepoPath(candidate.CanonicalPath)
+		if err != nil || candidateCanonical != canonical {
+			continue
+		}
+		if repo.ID != 0 {
+			return graph.Repo{}, false, fmt.Errorf("ambiguous repository identity: %q matches rows %d and %d", canonical, repo.ID, candidate.ID)
+		}
+		repo = candidate
+	}
+	if err := rows.Err(); err != nil {
+		return graph.Repo{}, false, err
+	}
+	return repo, repo.ID != 0, nil
 }
