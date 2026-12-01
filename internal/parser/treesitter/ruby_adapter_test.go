@@ -155,8 +155,8 @@ def run; end
 	}
 }
 
-func TestRubyProfileV7(t *testing.T) {
-	if got := NewRuby().Profile(); got.ID != "treesitter:ruby:v7" || !got.EmitsCallEdges {
+func TestRubyProfileV8(t *testing.T) {
+	if got := NewRuby().Profile(); got.ID != "treesitter:ruby:v8" || !got.EmitsCallEdges {
 		t.Fatalf("profile=%+v", got)
 	}
 }

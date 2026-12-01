@@ -660,7 +660,7 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 					default:
 						// Nested scopes own their locals. Only an assignment in the
 						// receiver expression of `class << ...` runs in this scope.
-						if sc.gated == 0 || rubySingletonClassReceiverBinding(node, field) {
+						if sc.gated == 0 || rubySingletonClassReceiverBinding(node, field, sc.def) {
 							sc.declared[name] = true
 						}
 					}
@@ -710,10 +710,11 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 	return calls, scopes, misparsed
 }
 
-func rubySingletonClassReceiverBinding(parent *sitter.Node, field string) bool {
+func rubySingletonClassReceiverBinding(parent *sitter.Node, field string, owner *sitter.Node) bool {
 	if parent.Type() != "assignment" || field != "left" {
 		return false
 	}
+	var receiverOwner *sitter.Node
 	for ancestor := parent.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
 		var receiver *sitter.Node
 		switch ancestor.Type() {
@@ -723,9 +724,21 @@ func rubySingletonClassReceiverBinding(parent *sitter.Node, field string) bool {
 			receiver = childByFieldName(ancestor, "object")
 		}
 		if receiver != nil {
-			return receiver.StartByte() <= parent.StartByte() && parent.EndByte() <= receiver.EndByte()
+			if receiver.StartByte() > parent.StartByte() || parent.EndByte() > receiver.EndByte() {
+				return false
+			}
+			receiverOwner = ancestor
+			break
 		}
-		if ancestor.Type() == "method" || ancestor.Type() == "singleton_method" || ancestor.Type() == "class" || ancestor.Type() == "module" {
+	}
+	if receiverOwner == nil {
+		return false
+	}
+	for ancestor := receiverOwner.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
+		if ancestor.Type() == "method" || ancestor.Type() == "singleton_method" {
+			return ancestor == owner
+		}
+		if ancestor.Type() == "class" || ancestor.Type() == "module" {
 			return false
 		}
 	}

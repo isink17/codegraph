@@ -61,6 +61,12 @@ func (a rubyV6BareAdapter) Parse(ctx context.Context, path string, content []byt
 	return pf, nil
 }
 
+type rubyV7BareAdapter struct{ rubyV6BareAdapter }
+
+func (rubyV7BareAdapter) Profile() parser.Profile {
+	return parser.Profile{ID: "treesitter:ruby:v7", EmitsCallEdges: true}
+}
+
 func rubyBareCallGraph(t *testing.T, s *profileStore, repo int64) string {
 	t.Helper()
 	rows, err := s.raw(t).QueryContext(context.Background(), `
@@ -140,8 +146,8 @@ func TestRubyNestedScopeBareCallsIncrementalMatchFresh(t *testing.T) {
 	const source = `class Widget
   def helper; end
   def outer
-    def inner(parameter)
-      parameter = 1
+    def inner(helper)
+      helper = 1
     end
     helper
   end
@@ -172,21 +178,27 @@ end
 		if got != want {
 			t.Fatalf("incremental graph:\n%s\nfresh graph:\n%s", got, want)
 		}
+		if strings.Contains(edit, "helper = 2") && strings.Contains(got, "Widget.outer|helper|") {
+			t.Fatalf("outer local edit retained helper edge:\n%s", got)
+		}
+		if !strings.Contains(edit, "helper = 2") && !strings.Contains(got, "Widget.outer|helper|Widget.helper|ruby_implicit_self") {
+			t.Fatalf("outer helper call missing:\n%s", got)
+		}
 	}
 }
 
 // The profile bump alone must reparse an unchanged Ruby file and add the edge.
-func TestRubyBareCallProfileBumpReparsesUnchangedFile(t *testing.T) {
+func TestRubyBareCallProfileV7ToV8ReparsesUnchangedFile(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	writeProfileFile(t, filepath.Join(root, "widget.rb"), rubyBareCallRepoSource)
 	s := newProfileStore(t)
-	if _, err := New(s.Store, parser.NewRegistry(rubyV6BareAdapter{tsparser.NewRuby()}), nil).Index(ctx, Options{RepoRoot: root}); err != nil {
+	if _, err := New(s.Store, parser.NewRegistry(rubyV7BareAdapter{rubyV6BareAdapter{tsparser.NewRuby()}}), nil).Index(ctx, Options{RepoRoot: root}); err != nil {
 		t.Fatal(err)
 	}
 	repo := repoID(t, s, root)
 	if got := rubyBareCallGraph(t, s, repo); got != "" {
-		t.Fatalf("v6 stand-in graph holds calls: %s", got)
+		t.Fatalf("v7 stand-in graph holds calls: %s", got)
 	}
 	upgraded := New(s.Store, parser.NewRegistry(tsparser.NewRuby()), nil)
 	summary, err := upgraded.Update(ctx, Options{RepoRoot: root})

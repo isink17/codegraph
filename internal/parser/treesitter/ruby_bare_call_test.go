@@ -307,8 +307,8 @@ func TestRubyBareIdentifierCallsFollowLocalVariableRule(t *testing.T) {
 
 func TestRubyBareIdentifierCallsRespectNestedLexicalScopes(t *testing.T) {
 	const src = `def outer
-  def inner(parameter)
-    parameter = 1
+	def inner(helper)
+		helper = 1
   end
   helper
   class << receiver = Object.new
@@ -323,6 +323,9 @@ end
 	}
 	if !hasRubyCallAtLine(p, "helper", 5) {
 		t.Fatalf("nested method local suppressed outer helper call: %+v", p.Edges)
+	}
+	if hasRubyCallAtLine(p, "helper", 3) || hasRubyReferenceAtLine(p, "helper", 3) {
+		t.Fatalf("nested helper local emitted as call/reference: edges=%+v refs=%+v", p.Edges, p.References)
 	}
 	if hasRubyCallAtLine(p, "receiver", 9) {
 		t.Fatalf("singleton-class receiver assignment failed to declare outer local: %+v", p.Edges)
@@ -377,7 +380,7 @@ end
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hasRubyCallAtLine(p, "receiver", 3) {
+	if hasRubyCallAtLine(p, "receiver", 4) {
 		t.Fatalf("singleton-method receiver assignment did not declare outer local: %+v", p.Edges)
 	}
 }
@@ -385,6 +388,15 @@ end
 func hasRubyCallAtLine(p graph.ParsedFile, name string, line int) bool {
 	for _, e := range p.Edges {
 		if e.Kind == "calls" && e.DstName == name && e.Line == line {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRubyReferenceAtLine(p graph.ParsedFile, name string, line int) bool {
+	for _, r := range p.References {
+		if r.Kind == "call" && r.Name == name && r.Range.StartLine == line {
 			return true
 		}
 	}

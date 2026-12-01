@@ -40,7 +40,7 @@ func TestCgoRegistryProfiles(t *testing.T) {
 			want = "treesitter:php:v4"
 		}
 		if lang.Language == "ruby" {
-			want = "treesitter:ruby:v7"
+			want = "treesitter:ruby:v8"
 		}
 		if lang.Language == "rust" {
 			want = "treesitter:rust:v7"

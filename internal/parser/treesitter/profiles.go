@@ -232,10 +232,11 @@ func (a *RustAdapter) Profile() parser.Profile {
 	return treeSitterProfile(a.Language(), 7, true)
 }
 
-// Ruby v7 emits an argument-less bare identifier inside a method as an
+// Ruby v8 emits an argument-less bare identifier inside a method as an
 // implicit-receiver call when the method declares no local of that name.
-// Unchanged bytes now persist new call edges and references, so every Ruby
-// file has to reach the parser again.
+// v8 also corrects nested lexical binding ownership; unchanged bytes can
+// change call edges and references, so every Ruby file has to reach the parser
+// again.
 //
 // Ruby v6 records a `def` passed as the only argument of a visibility modifier
 // (`private def run`, `private_class_method def self.build`, `module_function
@@ -263,7 +264,7 @@ func (a *RustAdapter) Profile() parser.Profile {
 // otherwise a repository indexed under v2 would keep edges this parser refuses
 // to emit and never reparse.
 func (a *RubyAdapter) Profile() parser.Profile {
-	return treeSitterProfile(a.Language(), 7, true)
+	return treeSitterProfile(a.Language(), 8, true)
 }
 func (a *SwiftAdapter) Profile() parser.Profile {
 	return treeSitterProfile(a.Language(), 7, true)
