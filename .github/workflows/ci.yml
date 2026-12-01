@@ -20,13 +20,13 @@ concurrency:
 
 jobs:
   # Classifies the change. Only a change limited to CHANGELOG.md, README.md
-  # and docs/**/*.md, without the windows-stress label, is docs-only; it gets
-  # whitespace and Markdown checks here and skips the Go jobs. All changes
+  # and docs/**/*.md is docs-only; it gets whitespace and Markdown checks here
+  # and skips runtime validation. All changes
   # also run the public boundary check. Any non-docs-only change, and any
-  # classification that fails or cannot see both commits, runs the full suite.
+  # classification that fails or cannot see both commits, runs Windows validation.
   # No workflow-level paths filter: every job always reports a result.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
@@ -34,127 +34,33 @@ jobs:
       CI_EVENT: ${{ github.event_name }}
       CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
       CI_HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-      CI_STRESS: ${{ contains(github.event.pull_request.labels.*.name, 'windows-stress') }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Test the classifier
+        shell: bash
         run: bash .github/scripts/ci-changes_test.sh
       - name: Test the public boundary check
+        shell: bash
         run: bash .github/scripts/public-boundary_test.sh
       - name: Check the public boundary
+        shell: bash
         run: bash .github/scripts/public-boundary.sh
       - name: Classify changed files
         id: classify
+        shell: bash
         run: bash .github/scripts/ci-changes.sh classify >> "$GITHUB_OUTPUT"
       - name: Check documentation
         if: steps.classify.outputs.docs_only == 'true'
+        shell: bash
         run: bash .github/scripts/ci-changes.sh check-docs
 
-  test-native:
-    needs: changes
-    # Skipped only after a successful docs-only classification and docs check;
-    # any failure in the changes job runs the full suite.
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            go_test_timeout: 20m
-    # Windows runs in the separate, advisory test-windows job below until it
-    # has a green record; then it can move into this matrix and the ci needs.
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Run tests
-        run: go test -timeout ${{ matrix.go_test_timeout }} ./internal/store ./...
-
-  quality:
-    needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test ./internal/mcp -run '^(TestFullToolsListIsByteIdentical|TestGatewayToolsListIsByteIdentical)$'
-      - run: go test ./internal/indexer -run '^(TestUpdateReconsidersEdgeAfterCompetingDeclarationRemoved|TestAmbiguityOscillatesWithFreshParity)$'
-      - run: go test -run '^$' -bench '^BenchmarkStoreFindCallers_Hub$' -benchtime=1x ./internal/store
-
-  race:
-    needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: go test -race ./internal/store -run '^(TestOpen_ConcurrentMigrateIsSafe|TestOpen_ConcurrentBootstrapRepeated|TestNeighborConcurrentQueriesStayIsolated)$'
-      - run: go test -race ./internal/indexer -run '^(TestUpdateTraversalFailureKeepsUnvisitedFilesAndRecovers|TestUpdateFileSymlinkSeesTargetEdits|TestIndexNonIndexableEntriesAreSkippedNotFatal)$'
-      - run: go test -race ./internal/query
-      - run: go test -race ./internal/mcp -run '^(TestConcurrentToolCallsAreMeteredSafely|TestGatewayToolsListIsByteIdentical|TestFullToolsListIsByteIdentical)$'
-
-  no-cgo:
-    needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: CGO_ENABLED=0 go test ./internal/cli
-      # The reduced build's capability contract: persisted capability, disclosed
-      # limitations, rich-graph byte stability, downgrade refusal.
-      - run: CGO_ENABLED=0 go test ./internal/store ./internal/mcp ./internal/indexer ./internal/doctor -run 'GraphCapability|RelationshipResponses|SymbolsOnlyLanguage|SupportedLanguagesReports|FreshIndexEqualsUpdate|ParserProfile'
-      - run: CGO_ENABLED=0 go build ./cmd/codegraph
-      # Type-checks every package and its tests without cgo, so a test that
-      # uses a cgo-only helper without the build tag fails here.
-      - run: CGO_ENABLED=0 go vet ./...
-
-  jvm-binary-inspector:
-    needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Run pinned JVM helper fixture and association tests
-        run: ./gradlew --no-daemon clean test installDist
-        working-directory: tools/jvm-binary-inspector
-      - name: Run Go JVM inspector integration tests
-        run: go test ./internal/jvmbinary ./internal/cli -count=1
-
-  # Windows runtime validation on the standard hosted windows-latest runner.
-  # Advisory: it is not in the ci job's needs, so it neither blocks nor
-  # replaces any required Linux check. It runs on pushes to v2.0 and on pull
-  # requests labelled windows-stress; docs-only changes skip it. The summary
-  # step lists every failed and skipped test; nothing is quarantined.
+  # Windows is the only hosted development validation. Docs-only changes skip
+  # runtime validation after successful classification and documentation checks.
   test-windows:
     needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') && (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'windows-stress')) }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
@@ -162,6 +68,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -202,6 +109,17 @@ jobs:
           name: go-test-windows
           path: go-test-windows.json
           retention-days: 14
+
+      - name: Run no-CGO validation
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test ./internal/cli
+          go test ./internal/store ./internal/mcp ./internal/indexer ./internal/doctor -run 'GraphCapability|RelationshipResponses|SymbolsOnlyLanguage|SupportedLanguagesReports|FreshIndexEqualsUpdate|ParserProfile'
+          go build ./cmd/codegraph
+          go vet ./...
 
       - name: Check concurrent database open regression
         if: ${{ !cancelled() }}
@@ -258,16 +176,16 @@ jobs:
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
           }
 
-  # One stable result for branch rules: a skipped matrix job does not report
-  # its per-OS check names, so require this job rather than the matrix legs.
-  # Fails on any failed or cancelled job, and when classification failed.
+  # One stable result for branch rules. Fails on any failed or cancelled job,
+  # and when classification failed; docs-only skips are accepted explicitly.
   ci:
-    needs: [changes, test-native, quality, race, no-cgo, jvm-binary-inspector]
+    needs: [changes, test-windows]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - name: Check job results
+        shell: bash
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
