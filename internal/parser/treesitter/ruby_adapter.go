@@ -658,7 +658,11 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 							sc.reads = append(sc.reads, child)
 						}
 					default:
-						sc.declared[name] = true
+						// Nested scopes own their locals. Receiver expressions run in
+						// the surrounding scope and can declare names there.
+						if sc.gated == 0 || rubyReceiverExpressionInScope(child, sc.def) {
+							sc.declared[name] = true
+						}
 					}
 				}
 			case "regex":
@@ -666,7 +670,9 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 				// regex naming a group withholds it.
 				for _, m := range rubyNamedCapture.FindAllSubmatch(content[child.StartByte():child.EndByte()], -1) {
 					for _, sc := range open {
-						sc.declared[string(m[1])+string(m[2])] = true
+						if sc.gated == 0 || rubyReceiverExpressionInScope(child, sc.def) {
+							sc.declared[string(m[1])+string(m[2])] = true
+						}
 					}
 				}
 			case "call":
@@ -680,7 +686,9 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 				// (`in {"name":}`), so every word it spells is withheld.
 				for _, word := range rubyPatternWord.FindAll(content[child.StartByte():child.EndByte()], -1) {
 					for _, sc := range open {
-						sc.declared[string(word)] = true
+						if sc.gated == 0 || rubyReceiverExpressionInScope(child, sc.def) {
+							sc.declared[string(word)] = true
+						}
 					}
 				}
 			}
@@ -700,6 +708,55 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 	}
 	walk(root, false, false, false)
 	return calls, scopes, misparsed
+}
+
+func rubyReceiverExpressionInScope(node, owner *sitter.Node) bool {
+	var receiverOwner *sitter.Node
+	for ancestor := node; ancestor != nil; ancestor = ancestor.Parent() {
+		var receiver *sitter.Node
+		switch ancestor.Type() {
+		case "singleton_class":
+			receiver = childByFieldName(ancestor, "value")
+		case "singleton_method":
+			receiver = childByFieldName(ancestor, "object")
+		}
+		if receiver != nil {
+			if receiver.StartByte() > node.StartByte() || node.EndByte() > receiver.EndByte() {
+				return false
+			}
+			receiverOwner = ancestor
+			break
+		}
+	}
+	if receiverOwner == nil {
+		return false
+	}
+	for ancestor := receiverOwner.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
+		switch ancestor.Type() {
+		case "singleton_class":
+			if rubyReceiverContains(childByFieldName(ancestor, "value"), receiverOwner) {
+				continue
+			}
+			return false
+		case "singleton_method":
+			if ancestor == owner {
+				return true
+			}
+			if rubyReceiverContains(childByFieldName(ancestor, "object"), receiverOwner) {
+				continue
+			}
+			return false
+		case "method":
+			return ancestor == owner
+		case "class", "module":
+			return false
+		}
+	}
+	return false
+}
+
+func rubyReceiverContains(container, node *sitter.Node) bool {
+	return container != nil && container.StartByte() <= node.StartByte() && node.EndByte() <= container.EndByte()
 }
 
 func rubyEmitBareCalls(scopes []*rubyBareScope, content []byte, pf *graph.ParsedFile) {
