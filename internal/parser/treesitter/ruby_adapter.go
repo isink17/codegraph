@@ -658,9 +658,9 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 							sc.reads = append(sc.reads, child)
 						}
 					default:
-						// Nested scopes own their locals. Only an assignment in the
-						// receiver expression of `class << ...` runs in this scope.
-						if sc.gated == 0 || rubySingletonClassReceiverBinding(node, field, sc.def) {
+						// Nested scopes own their locals. Receiver expressions run in
+						// the surrounding scope and can declare names there.
+						if sc.gated == 0 || rubyReceiverExpressionInScope(child, sc.def) {
 							sc.declared[name] = true
 						}
 					}
@@ -670,7 +670,7 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 				// regex naming a group withholds it.
 				for _, m := range rubyNamedCapture.FindAllSubmatch(content[child.StartByte():child.EndByte()], -1) {
 					for _, sc := range open {
-						if sc.gated == 0 {
+						if sc.gated == 0 || rubyReceiverExpressionInScope(child, sc.def) {
 							sc.declared[string(m[1])+string(m[2])] = true
 						}
 					}
@@ -686,7 +686,7 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 				// (`in {"name":}`), so every word it spells is withheld.
 				for _, word := range rubyPatternWord.FindAll(content[child.StartByte():child.EndByte()], -1) {
 					for _, sc := range open {
-						if sc.gated == 0 {
+						if sc.gated == 0 || rubyReceiverExpressionInScope(child, sc.def) {
 							sc.declared[string(word)] = true
 						}
 					}
@@ -710,12 +710,9 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 	return calls, scopes, misparsed
 }
 
-func rubySingletonClassReceiverBinding(parent *sitter.Node, field string, owner *sitter.Node) bool {
-	if parent.Type() != "assignment" || field != "left" {
-		return false
-	}
+func rubyReceiverExpressionInScope(node, owner *sitter.Node) bool {
 	var receiverOwner *sitter.Node
-	for ancestor := parent.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
+	for ancestor := node; ancestor != nil; ancestor = ancestor.Parent() {
 		var receiver *sitter.Node
 		switch ancestor.Type() {
 		case "singleton_class":
@@ -724,7 +721,7 @@ func rubySingletonClassReceiverBinding(parent *sitter.Node, field string, owner 
 			receiver = childByFieldName(ancestor, "object")
 		}
 		if receiver != nil {
-			if receiver.StartByte() > parent.StartByte() || parent.EndByte() > receiver.EndByte() {
+			if receiver.StartByte() > node.StartByte() || node.EndByte() > receiver.EndByte() {
 				return false
 			}
 			receiverOwner = ancestor

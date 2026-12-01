@@ -385,6 +385,22 @@ end
 	}
 }
 
+func TestRubyBareIdentifierCallsKeepReceiverExpressionBindingsInOuterScope(t *testing.T) {
+	const src = `def outer
+  class << (/(?<helper>x)/ =~ "x"; Object.new)
+  end
+  helper
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "receiver_bindings.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRubyCallAtLine(p, "helper", 4) || hasRubyReferenceAtLine(p, "helper", 4) {
+		t.Fatalf("receiver-expression capture was not owned by outer scope: edges=%+v refs=%+v", p.Edges, p.References)
+	}
+}
+
 func hasRubyCallAtLine(p graph.ParsedFile, name string, line int) bool {
 	for _, e := range p.Edges {
 		if e.Kind == "calls" && e.DstName == name && e.Line == line {
