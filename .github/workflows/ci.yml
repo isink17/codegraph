@@ -102,18 +102,31 @@ jobs:
           go test -c -o cfml-indexer.test.exe ./internal/indexer
           $indexer_build = $LASTEXITCODE
           if ($parser_build -eq 0) {
-            & .\cfml-treesitter.test.exe -test.run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' -test.v *> cfml-treesitter.log
+            & .\cfml-treesitter.test.exe `
+              '-test.run=^TestCFMLAdapterExtractsMixedSyntaxEvidence$' `
+              '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-treesitter.log
             $parser_status = $LASTEXITCODE
+            if (-not (Select-String -Path cfml-treesitter.log -Pattern '^=== RUN TestCFMLAdapterExtractsMixedSyntaxEvidence$' -Quiet)) { $parser_status = 125 }
           } else {
             $parser_status = $parser_build
           }
           if ($indexer_build -eq 0) {
-            & .\cfml-indexer.test.exe -test.run '^TestCFMLImportLifecycleAndFreshParity$' -test.v *> cfml-indexer.log
+            & .\cfml-indexer.test.exe `
+              '-test.run=^TestCFMLImportLifecycleAndFreshParity$' `
+              '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-indexer.log
             $indexer_status = $LASTEXITCODE
+            if (-not (Select-String -Path cfml-indexer.log -Pattern '^=== RUN TestCFMLImportLifecycleAndFreshParity$' -Quiet)) { $indexer_status = 125 }
           } else {
             $indexer_status = $indexer_build
           }
-          @("parser_build=$parser_build", "parser_process_exit=$parser_status", "indexer_build=$indexer_build", "indexer_process_exit=$indexer_status") | Tee-Object cfml-diagnostics.txt
+          @(
+            "parser_build=$parser_build"
+            "parser_process_exit=$parser_status"
+            "parser_process_exit_hex=$(([uint32]$parser_status).ToString('X8'))"
+            "indexer_build=$indexer_build"
+            "indexer_process_exit=$indexer_status"
+            "indexer_process_exit_hex=$(([uint32]$indexer_status).ToString('X8'))"
+          ) | Tee-Object cfml-diagnostics.txt
           exit 0
 
       - name: Upload CFML diagnostics
