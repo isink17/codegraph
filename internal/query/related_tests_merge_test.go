@@ -78,3 +78,28 @@ func TestRelatedTestsForFilesKeepsStrongestEvidenceRegardlessOfInputOrder(t *tes
 		}
 	}
 }
+
+func TestRelatedTestsForFilesEmptyInput(t *testing.T) {
+	ctx := context.Background()
+	repoRoot := t.TempDir()
+	writeFixtureFile(t, repoRoot, "pkg/a.go", "package pkg\n\nfunc Helper() {}\n")
+	s, err := store.Open(filepath.Join(t.TempDir(), "graph.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if _, err := indexer.New(s, parser.NewRegistry(goparser.New()), nil).Index(ctx, indexer.Options{RepoRoot: repoRoot}); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := s.UpsertRepo(ctx, repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(s, nil).RelatedTestsForFiles(ctx, repo.ID, nil, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Fatalf("RelatedTestsForFiles(nil) = %v, want non-nil empty result", got)
+	}
+}
