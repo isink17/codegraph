@@ -172,17 +172,17 @@ func (s *Service) RelatedTestsForFiles(ctx context.Context, repoID int64, files 
 		limit = 20
 	}
 	perFileLimit := min(max(50, limit+offset), 1000)
+	perFile, err := s.store.RelatedTestsForFiles(ctx, repoID, files, perFileLimit, 0)
+	if err != nil {
+		return nil, err
+	}
 
 	// One row per (file, symbol), holding the strongest evidence any seed file
 	// produced, so reason and score do not depend on the order files are given.
 	type testKey struct{ file, symbol string }
 	best := map[testKey]int{}
 	var all []store.RelatedTest
-	for _, f := range files {
-		tests, err := s.store.RelatedTests(ctx, repoID, "", f, perFileLimit, 0)
-		if err != nil {
-			return nil, err
-		}
+	for _, tests := range perFile {
 		for _, t := range tests {
 			key := testKey{t.File, t.Symbol}
 			if i, ok := best[key]; !ok {

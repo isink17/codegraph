@@ -256,6 +256,34 @@ func (s *Store) RelatedTestsResult(ctx context.Context, repoID int64, symbol, fi
 	return RelatedTestsResult{TargetFound: found, Tests: tests}, err
 }
 
+// RelatedTestsForFiles keeps one read snapshot and path-format check for a
+// multi-file query. The evidence query remains per file because its target
+// identity and strongest-evidence rules are file-scoped.
+func (s *Store) RelatedTestsForFiles(ctx context.Context, repoID int64, files []string, limit, offset int) ([][]RelatedTest, error) {
+	ctx, tx, err := s.beginParserSemanticGraphRead(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	if tx != nil {
+		defer tx.Rollback()
+	}
+	if err := s.RequireCanonicalRepositoryPaths(ctx, repoID); err != nil {
+		return nil, err
+	}
+	out := make([][]RelatedTest, len(files))
+	for i, file := range files {
+		logical, err := platform.PublicRepositoryPath(file)
+		if err != nil {
+			return nil, err
+		}
+		out[i], err = s.relatedTests(ctx, repoID, "", logical, limit, offset, 0, false)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // presenceLookupPath translates one public request path to the stored logical
 // identity it addresses, through the same boundary the paired data path uses:
 // Store.RelatedTests validates its `file` with platform.PublicRepositoryPath,
