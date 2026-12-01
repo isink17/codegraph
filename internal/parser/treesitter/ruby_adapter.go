@@ -658,7 +658,11 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 							sc.reads = append(sc.reads, child)
 						}
 					default:
-						sc.declared[name] = true
+						// Nested scopes own their locals. Only an assignment in the
+						// receiver expression of `class << ...` runs in this scope.
+						if sc.gated == 0 || rubySingletonClassReceiverBinding(node, field) {
+							sc.declared[name] = true
+						}
 					}
 				}
 			case "regex":
@@ -700,6 +704,22 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 	}
 	walk(root, false, false, false)
 	return calls, scopes, misparsed
+}
+
+func rubySingletonClassReceiverBinding(parent *sitter.Node, field string) bool {
+	if parent.Type() != "assignment" || field != "left" {
+		return false
+	}
+	for ancestor := parent.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
+		if ancestor.Type() == "singleton_class" {
+			value := childByFieldName(ancestor, "value")
+			return value != nil && value.StartByte() <= parent.StartByte() && parent.EndByte() <= value.EndByte()
+		}
+		if ancestor.Type() == "method" || ancestor.Type() == "singleton_method" || ancestor.Type() == "class" || ancestor.Type() == "module" {
+			return false
+		}
+	}
+	return false
 }
 
 func rubyEmitBareCalls(scopes []*rubyBareScope, content []byte, pf *graph.ParsedFile) {

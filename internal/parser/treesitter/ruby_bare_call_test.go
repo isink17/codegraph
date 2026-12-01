@@ -6,6 +6,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/isink17/codegraph/internal/graph"
 )
 
 // Every `helper` occurrence is marked with what Ruby makes of it and what the
@@ -301,6 +303,56 @@ func TestRubyBareIdentifierCallsFollowLocalVariableRule(t *testing.T) {
 	if checked < 40 {
 		t.Fatalf("only %d marked lines checked", checked)
 	}
+}
+
+func TestRubyBareIdentifierCallsRespectNestedLexicalScopes(t *testing.T) {
+	const src = `def outer
+  def inner(parameter)
+    parameter = 1
+  end
+  helper
+  class << receiver = Object.new
+    body_local = 1
+  end
+  receiver
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "nested.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRubyCallAtLine(p, "helper", 5) {
+		t.Fatalf("nested method local suppressed outer helper call: %+v", p.Edges)
+	}
+	if hasRubyCallAtLine(p, "receiver", 9) {
+		t.Fatalf("singleton-class receiver assignment failed to declare outer local: %+v", p.Edges)
+	}
+}
+
+func TestRubyBareIdentifierCallsDoNotTreatSingletonClassBodyAssignmentAsOuterLocal(t *testing.T) {
+	const src = `def outer
+  class << self
+    helper = 1
+  end
+  helper
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "body.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRubyCallAtLine(p, "helper", 5) {
+		t.Fatalf("singleton-class body assignment leaked into outer scope: %+v", p.Edges)
+	}
+}
+
+func hasRubyCallAtLine(p graph.ParsedFile, name string, line int) bool {
+	for _, e := range p.Edges {
+		if e.Kind == "calls" && e.DstName == name && e.Line == line {
+			return true
+		}
+	}
+	return false
 }
 
 // `def !=(obj)` parses as an endless `def !` with body `(obj)`, and the rest of

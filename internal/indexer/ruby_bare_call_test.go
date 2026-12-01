@@ -135,6 +135,46 @@ func TestRubyBareCallIncrementalMatchesFresh(t *testing.T) {
 	}
 }
 
+func TestRubyNestedScopeBareCallsIncrementalMatchFresh(t *testing.T) {
+	ctx := context.Background()
+	const source = `class Widget
+  def helper; end
+  def outer
+    def inner(parameter)
+      parameter = 1
+    end
+    helper
+  end
+end
+`
+	root := t.TempDir()
+	path := filepath.Join(root, "widget.rb")
+	writeProfileFile(t, path, source)
+	s := newProfileStore(t)
+	ix := New(s.Store, parser.NewRegistry(tsparser.NewRuby()), nil)
+	if _, err := ix.Index(ctx, Options{RepoRoot: root}); err != nil {
+		t.Fatal(err)
+	}
+	for _, edit := range []string{
+		strings.Replace(source, "    helper\n", "    helper = 2\n    helper\n", 1),
+		source,
+	} {
+		writeProfileFile(t, path, edit)
+		if _, err := ix.Update(ctx, Options{RepoRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		fresh := newProfileStore(t)
+		if _, err := New(fresh.Store, parser.NewRegistry(tsparser.NewRuby()), nil).Index(ctx, Options{RepoRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		got := rubyBareCallGraph(t, s, repoID(t, s, root))
+		want := rubyBareCallGraph(t, fresh, repoID(t, fresh, root))
+		if got != want {
+			t.Fatalf("incremental graph:\n%s\nfresh graph:\n%s", got, want)
+		}
+	}
+}
+
 // The profile bump alone must reparse an unchanged Ruby file and add the edge.
 func TestRubyBareCallProfileBumpReparsesUnchangedFile(t *testing.T) {
 	ctx := context.Background()
