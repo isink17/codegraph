@@ -670,7 +670,9 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 				// regex naming a group withholds it.
 				for _, m := range rubyNamedCapture.FindAllSubmatch(content[child.StartByte():child.EndByte()], -1) {
 					for _, sc := range open {
-						sc.declared[string(m[1])+string(m[2])] = true
+						if sc.gated == 0 {
+							sc.declared[string(m[1])+string(m[2])] = true
+						}
 					}
 				}
 			case "call":
@@ -684,7 +686,9 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 				// (`in {"name":}`), so every word it spells is withheld.
 				for _, word := range rubyPatternWord.FindAll(content[child.StartByte():child.EndByte()], -1) {
 					for _, sc := range open {
-						sc.declared[string(word)] = true
+						if sc.gated == 0 {
+							sc.declared[string(word)] = true
+						}
 					}
 				}
 			}
@@ -711,9 +715,15 @@ func rubySingletonClassReceiverBinding(parent *sitter.Node, field string) bool {
 		return false
 	}
 	for ancestor := parent.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
-		if ancestor.Type() == "singleton_class" {
-			value := childByFieldName(ancestor, "value")
-			return value != nil && value.StartByte() <= parent.StartByte() && parent.EndByte() <= value.EndByte()
+		var receiver *sitter.Node
+		switch ancestor.Type() {
+		case "singleton_class":
+			receiver = childByFieldName(ancestor, "value")
+		case "singleton_method":
+			receiver = childByFieldName(ancestor, "object")
+		}
+		if receiver != nil {
+			return receiver.StartByte() <= parent.StartByte() && parent.EndByte() <= receiver.EndByte()
 		}
 		if ancestor.Type() == "method" || ancestor.Type() == "singleton_method" || ancestor.Type() == "class" || ancestor.Type() == "module" {
 			return false

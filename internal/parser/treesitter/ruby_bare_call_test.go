@@ -346,6 +346,42 @@ end
 	}
 }
 
+func TestRubyBareIdentifierCallsDoNotLeakNestedCaptureOrPatternBindings(t *testing.T) {
+	const src = `def outer
+  def inner_capture
+    /(?<helper>\w+)/ =~ "x"
+  end
+  def inner_pattern(value)
+    value in {"helper":}
+  end
+  helper
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "bindings.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRubyCallAtLine(p, "helper", 8) {
+		t.Fatalf("nested capture or pattern binding suppressed outer call: %+v", p.Edges)
+	}
+}
+
+func TestRubyBareIdentifierCallsRecognizeSingletonMethodReceiverAssignment(t *testing.T) {
+	const src = `def outer
+  def (receiver = Object.new).run
+  end
+  receiver
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "singleton_method.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRubyCallAtLine(p, "receiver", 3) {
+		t.Fatalf("singleton-method receiver assignment did not declare outer local: %+v", p.Edges)
+	}
+}
+
 func hasRubyCallAtLine(p graph.ParsedFile, name string, line int) bool {
 	for _, e := range p.Edges {
 		if e.Kind == "calls" && e.DstName == name && e.Line == line {
