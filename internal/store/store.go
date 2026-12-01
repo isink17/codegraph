@@ -7819,6 +7819,9 @@ func resolveSymbolCandidatesQuery(ctx context.Context, q queryContexter, repoID 
 	if len(names) == 0 {
 		return out, nil
 	}
+	// IN-list membership is set semantics; avoid spending bind slots and query
+	// work on repeated names supplied by independent resolver entrypoints.
+	names = uniqueResolverNames(names)
 	chunkSize := sqliteBatchSize(1, 1)
 	for start := 0; start < len(names); start += chunkSize {
 		end := min(start+chunkSize, len(names))
@@ -7915,6 +7918,19 @@ func resolveSymbolCandidatesQuery(ctx context.Context, q queryContexter, repoID 
 		}
 	}
 	return out, nil
+}
+
+func uniqueResolverNames(names []string) []string {
+	seen := make(map[string]struct{}, len(names))
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out
 }
 
 func (s *Store) resolveSymbolsByStableKeys(ctx context.Context, repoID int64, stableKeys []string) (map[string]int64, error) {

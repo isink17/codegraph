@@ -4,6 +4,43 @@ import (
 	"testing"
 )
 
+func TestResolveSymbolCandidatesQueryDeduplicatesAcrossBatches(t *testing.T) {
+	f := newGateFixture(t)
+	file := f.file(t, "src/candidates.cpp", "cpp")
+	wantIDs := make(map[string]int64)
+	names := make([]string, 0, sqliteBatchSize(1, 1)+2)
+	for i := 0; i < sqliteBatchSize(1, 1)+1; i++ {
+		name := "unique_" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		qualified := "ns::" + name
+		wantIDs[qualified] = f.symbol(t, file, name, qualified, "cpp")
+		names = append(names, qualified)
+	}
+	global := f.symbol(t, file, "Global", "Global", "cpp")
+	names = append(names, "::Global")
+
+	unique := uniqueResolverNames(names)
+	duplicateHeavy := append(append([]string{}, names[:2]...), names...)
+	for _, input := range [][]string{unique, duplicateHeavy} {
+		got, err := resolveSymbolCandidatesQuery(f.ctx, f.store.db, f.repoID, "qualified_name", input, nil)
+		if err != nil {
+			t.Fatalf("resolveSymbolCandidatesQuery() error = %v", err)
+		}
+		if len(got.groups) != len(wantIDs)+1 {
+			t.Fatalf("candidate groups = %d, want %d", len(got.groups), len(wantIDs)+1)
+		}
+		for qualified, wantID := range wantIDs {
+			group, ok := got.groups[symbolLangKey{name: qualified, language: "cpp"}]
+			if !ok || group.candidates != 1 || group.anySymbolID != wantID {
+				t.Fatalf("candidate %q = %+v, want one candidate %d", qualified, group, wantID)
+			}
+		}
+		group := got.groups[symbolLangKey{name: "Global", language: "cpp"}]
+		if group.candidates != 1 || group.anySymbolID != global {
+			t.Fatalf("global candidate = %+v, want one candidate %d", group, global)
+		}
+	}
+}
+
 // Regression coverage for P3 resolver ambiguity determinism.
 //
 // When several same-language candidates survive a strategy and nothing at that
@@ -23,6 +60,19 @@ type ambiguityScenario struct {
 	// must stay unresolved), the source file path a path-scoped run would be
 	// given and the name a name-targeted run would be given.
 	build func(t *testing.T, f *gateFixture) (edgeID, wantDstID int64, srcPath, targetName string)
+}
+
+func TestUniqueResolverNames(t *testing.T) {
+	got := uniqueResolverNames([]string{"alpha", "beta", "alpha", "", "beta"})
+	want := []string{"alpha", "beta", ""}
+	if len(got) != len(want) {
+		t.Fatalf("uniqueResolverNames() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("uniqueResolverNames() = %v, want %v", got, want)
+		}
+	}
 }
 
 func ambiguityScenarios() []ambiguityScenario {
