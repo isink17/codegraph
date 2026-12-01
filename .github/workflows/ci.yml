@@ -7,10 +7,8 @@ on:
   pull_request:
     branches:
       - v2.0
-    # The windows-stress label forces the full non-docs suite and selects the
-    # advisory test-windows job.
-    # No workflow_dispatch or schedule can accidentally run against master.
     types: [opened, synchronize, reopened, edited, labeled]
+  workflow_dispatch:
 
 # A newer PR run supersedes its predecessor. Pushes get unique groups so
 # required branch validation is never cancelled by another CI run.
