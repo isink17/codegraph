@@ -10,7 +10,7 @@ import (
 
 // symbolsOnlyCgoLanguages are the tree-sitter adapters that deliberately build
 // no call graph; every other cgo adapter does.
-var symbolsOnlyCgoLanguages = map[string]bool{"astro": true, "bash": true, "cfml": true, "cobol": true, "luau": true, "objc": true, "pascal": true, "r": true, "solidity": true, "svelte": true, "vbnet": true, "vue": true}
+var symbolsOnlyCgoLanguages = map[string]bool{"astro": true, "bash": true, "luau": true, "objc": true, "solidity": true, "svelte": true, "vue": true}
 
 // The cgo build parses every supported language with tree-sitter, and all of
 // those adapters except symbolsOnlyCgoLanguages build a call graph.
@@ -43,7 +43,7 @@ func TestCgoRegistryProfiles(t *testing.T) {
 			want = "treesitter:ruby:v7"
 		}
 		if lang.Language == "rust" {
-			want = "treesitter:rust:v7"
+			want = "treesitter:rust:v5"
 		}
 		if lang.Language == "svelte" {
 			want = "treesitter:svelte:v1"

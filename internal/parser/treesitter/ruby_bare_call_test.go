@@ -303,6 +303,45 @@ func TestRubyBareIdentifierCallsFollowLocalVariableRule(t *testing.T) {
 	}
 }
 
+func TestRubyBareIdentifierCallsIgnoreNestedScopeLocals(t *testing.T) {
+	const src = `def outer
+  def inner(helper)
+    helper
+  end
+  helper
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "nested.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range p.Edges {
+		if e.DstName == "helper" && e.Line == 5 {
+			return
+		}
+	}
+	t.Fatalf("outer helper call was suppressed by nested parameter: %+v", p.Edges)
+}
+
+func TestRubyBareIdentifierCallsDoNotBindSingletonClassReceiver(t *testing.T) {
+	const src = `def outer
+  class << helper
+  end
+  helper
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "receiver.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range p.Edges {
+		if e.DstName == "helper" && e.Line == 4 {
+			return
+		}
+	}
+	t.Fatalf("singleton-class receiver suppressed outer helper call: %+v", p.Edges)
+}
+
 // `def !=(obj)` parses as an endless `def !` with body `(obj)`, and the rest of
 // the file loses its nesting without an error node, so the parameter `obj` would
 // read as a call.

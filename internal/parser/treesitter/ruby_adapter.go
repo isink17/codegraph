@@ -658,7 +658,11 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 							sc.reads = append(sc.reads, child)
 						}
 					default:
-						sc.declared[name] = true
+						// A nested method/class/module has its own local scope;
+						// declarations there must not shadow an outer bare call.
+						if sc.gated == 0 || rubySingletonClassBinding(node, field) {
+							sc.declared[name] = true
+						}
 					}
 				}
 			case "regex":
@@ -700,6 +704,21 @@ func rubyScanCalls(root *sitter.Node, recorded map[graph.Position]bool, content 
 	}
 	walk(root, false, false, false)
 	return calls, scopes, misparsed
+}
+
+func rubySingletonClassBinding(parent *sitter.Node, field string) bool {
+	if parent.Type() != "assignment" || field != "left" {
+		return false
+	}
+	for ancestor := parent.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
+		if ancestor.Type() == "singleton_class" {
+			return true
+		}
+		if ancestor.Type() == "method" || ancestor.Type() == "singleton_method" || ancestor.Type() == "class" || ancestor.Type() == "module" {
+			return false
+		}
+	}
+	return false
 }
 
 func rubyEmitBareCalls(scopes []*rubyBareScope, content []byte, pf *graph.ParsedFile) {
