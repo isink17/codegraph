@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -363,6 +364,59 @@ func (a Artifact) ValidateSemanticResolutionEvidence(currentFingerprint string) 
 	}
 	if a.Proof.TaskOutcome != "TASK_REPORTED_WORK" {
 		return fmt.Errorf("semantic resolution requires a successful compilation task")
+	}
+	return nil
+}
+
+// ValidateSemanticResolutionBundle binds the independently produced source,
+// classpath, and compiler observations to one artifact before a caller may
+// consider the stricter semantic gate. The snapshots remain observations; this
+// function only rejects identity drift and missing required links.
+func ValidateSemanticResolutionBundle(a Artifact, probe *CompilerProbe, classpath *ClasspathSnapshot, source *SourceSnapshot, currentFingerprint string) error {
+	if err := a.ValidateSemanticResolutionEvidence(currentFingerprint); err != nil {
+		return err
+	}
+	match := func(kind, repository, buildRoot, project, compilation, task, fingerprint string) error {
+		if repository != a.Repository.Identity || buildRoot != a.Repository.BuildRoot || project != a.Compilation.GradleProject || compilation != a.Compilation.KotlinCompilation || task != a.Compilation.GradleTask {
+			return fmt.Errorf("semantic resolution %s identity does not match build evidence", kind)
+		}
+		if fingerprint != a.InputFingerprint {
+			return fmt.Errorf("semantic resolution %s is stale: input fingerprint mismatch", kind)
+		}
+		return nil
+	}
+	if a.Evidence.Dimensions.CompilerIdentity.State == Complete {
+		if probe == nil || probe.Status != CompilerProbeStatus {
+			return errors.New("complete compiler identity requires a correlated compiler probe")
+		}
+		if _, err := probe.Marshal(); err != nil {
+			return fmt.Errorf("validate compiler probe: %w", err)
+		}
+		if err := match("compiler probe", probe.RepositoryIdentity, probe.BuildRoot, probe.Project, probe.Compilation, probe.Task, probe.EvidenceFingerprint); err != nil {
+			return err
+		}
+	}
+	if a.Evidence.Dimensions.Dependency.State == Complete {
+		if classpath == nil {
+			return errors.New("complete dependency evidence requires a classpath snapshot")
+		}
+		if err := classpath.Validate(); err != nil {
+			return fmt.Errorf("validate classpath snapshot: %w", err)
+		}
+		if err := match("classpath snapshot", classpath.RepositoryIdentity, classpath.BuildRoot, classpath.GradleProject, classpath.KotlinCompilation, classpath.CompileTask, classpath.V2InputFingerprint); err != nil {
+			return err
+		}
+	}
+	if a.Evidence.Dimensions.Source.State == Complete {
+		if source == nil {
+			return errors.New("complete source evidence requires a source snapshot")
+		}
+		if err := source.Validate(); err != nil {
+			return fmt.Errorf("validate source snapshot: %w", err)
+		}
+		if err := match("source snapshot", source.RepositoryIdentity, source.BuildRoot, source.GradleProject, source.KotlinCompilation, source.CompileTask, source.V2InputFingerprint); err != nil {
+			return err
+		}
 	}
 	return nil
 }

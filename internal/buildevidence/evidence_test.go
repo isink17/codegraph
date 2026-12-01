@@ -45,6 +45,20 @@ func testProof() *Proof {
 	}
 }
 
+func completeSemanticArtifact() Artifact {
+	a := testArtifact()
+	a.Schema = Schema
+	a.Compilation.GradleTask = ":app:compileKotlin"
+	a.Proof = testProof()
+	a.Proof.OutputRootsClean = true
+	complete := Dimension{State: Complete, Provenance: []string{"pinned fixture"}}
+	a.Proof.Dimensions = ProofDimensions{
+		GradleRuntimeJDK: complete, TaskExecution: complete, CompilerRuntime: complete,
+		SelectedToolchain: complete, ABIInputs: complete, OutputProvenance: complete,
+	}
+	return a
+}
+
 func TestArtifactRoundTripAndCurrentFingerprint(t *testing.T) {
 	a := testArtifact()
 	first, err := a.Marshal()
@@ -67,6 +81,43 @@ func TestArtifactRoundTripAndCurrentFingerprint(t *testing.T) {
 	}
 	if err := decoded.ValidateCurrent(strings.Repeat("b", 64)); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("stale fingerprint error = %v", err)
+	}
+}
+
+func TestSemanticResolutionBundleRequiresCorrelatedCompilerIdentity(t *testing.T) {
+	a := completeSemanticArtifact()
+	if err := ValidateSemanticResolutionBundle(a, nil, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "correlated compiler probe") {
+		t.Fatalf("missing compiler probe accepted: %v", err)
+	}
+	probe := &CompilerProbe{
+		Schema: CompilerProbeSchema, Status: CompilerProbeStatus, ProtocolVersion: CompilerProbeProtocol,
+		InvocationToken: strings.Repeat("a", 64), EvidenceFingerprint: strings.Repeat("b", 64),
+		RepositoryIdentity: a.Repository.Identity, BuildRoot: a.Repository.BuildRoot,
+		Project: ":app", Compilation: "main", Task: ":app:compileKotlin",
+		ProcessRelationship: "UNKNOWN", CallbackExecuted: true,
+	}
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "compiler probe is stale") {
+		t.Fatalf("stale compiler probe accepted: %v", err)
+	}
+	probe.EvidenceFingerprint = a.InputFingerprint
+	probe.Project = ":other"
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "compiler probe identity") {
+		t.Fatalf("mismatched compiler probe accepted: %v", err)
+	}
+	probe.Project = a.Compilation.GradleProject
+	probe.BuildRoot = "other-build"
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "compiler probe identity") {
+		t.Fatalf("contaminated compiler probe accepted: %v", err)
+	}
+	probe.BuildRoot = a.Repository.BuildRoot
+	probe.Schema = "codegraph.kotlin_compiler_probe/v1"
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "validate compiler probe") {
+		t.Fatalf("malformed compiler probe accepted: %v", err)
+	}
+	probe.Schema = CompilerProbeSchema
+	probe.CallbackExecuted = false
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "callback execution") {
+		t.Fatalf("non-executed compiler probe accepted: %v", err)
 	}
 }
 
