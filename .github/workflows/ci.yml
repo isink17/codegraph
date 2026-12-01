@@ -106,7 +106,7 @@ jobs:
               '-test.run=^TestCFMLAdapterExtractsMixedSyntaxEvidence$' `
               '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-treesitter.log
             $parser_status = $LASTEXITCODE
-            if (-not (Select-String -Path cfml-treesitter.log -Pattern '^=== RUN TestCFMLAdapterExtractsMixedSyntaxEvidence$' -Quiet)) { $parser_status = 125 }
+            if (-not (Select-String -Path cfml-treesitter.log -SimpleMatch '=== RUN TestCFMLAdapterExtractsMixedSyntaxEvidence' -Quiet)) { $parser_status = 125 }
           } else {
             $parser_status = $parser_build
           }
@@ -115,7 +115,7 @@ jobs:
               '-test.run=^TestCFMLImportLifecycleAndFreshParity$' `
               '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-indexer.log
             $indexer_status = $LASTEXITCODE
-            if (-not (Select-String -Path cfml-indexer.log -Pattern '^=== RUN TestCFMLImportLifecycleAndFreshParity$' -Quiet)) { $indexer_status = 125 }
+            if (-not (Select-String -Path cfml-indexer.log -SimpleMatch '=== RUN TestCFMLImportLifecycleAndFreshParity' -Quiet)) { $indexer_status = 125 }
           } else {
             $indexer_status = $indexer_build
           }
