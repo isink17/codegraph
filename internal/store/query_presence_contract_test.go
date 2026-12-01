@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"testing"
 
@@ -349,6 +350,44 @@ func TestRelatedTestFilesPresentPreservesRequestedOrder(t *testing.T) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("RelatedTestFilesPresent() = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestRelatedTestFilesPresentEmptyInput(t *testing.T) {
+	s, repoID := newQueryTestStore(t)
+	got, err := s.RelatedTestFilesPresent(testContext(), repoID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Fatalf("RelatedTestFilesPresent(nil) = %v, want non-nil empty result", got)
+	}
+}
+
+func TestRelatedTestFilesPresentCrossesSQLiteBatchBoundary(t *testing.T) {
+	s, repoID := newQueryTestStore(t)
+	ctx := testContext()
+	batch := sqliteBatchSize(1, 1)
+	files := make([]string, batch+1)
+	for i := range files {
+		files[i] = fmt.Sprintf("file-%04d.go", i)
+		if _, err := insertTestFile(ctx, s, repoID, files[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	requested := append([]string{files[len(files)-1]}, files[:len(files)-1]...)
+	got, err := s.RelatedTestFilesPresent(ctx, repoID, requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(requested) {
+		t.Fatalf("RelatedTestFilesPresent() returned %d results for %d files", len(got), len(requested))
+	}
+	for i, found := range got {
+		if !found {
+			t.Fatalf("RelatedTestFilesPresent()[%d] = false for %q", i, requested[i])
 		}
 	}
 }
