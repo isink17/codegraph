@@ -54,7 +54,7 @@ func (a *HCLAdapter) Parse(ctx context.Context, path string, content []byte) (gr
 			ContainerName: d.Container, Signature: signature, Range: nodeRange(n), StableKey: d.StableKey(),
 		})
 	}
-	for _, n := range hclChildren(body) {
+	for _, n := range namedChildren(body) {
 		if terraform.IsTFVarsPath(path) {
 			if n.Type() != "attribute" {
 				continue
@@ -78,7 +78,7 @@ func (a *HCLAdapter) Parse(ctx context.Context, path string, content []byte) (gr
 		}
 		blockBody := firstChild(n, "body")
 		if blockType == "locals" && len(labels) == 0 {
-			for _, attr := range hclChildren(blockBody) {
+			for _, attr := range namedChildren(blockBody) {
 				if attr.Type() != "attribute" {
 					continue
 				}
@@ -116,7 +116,7 @@ func (a *HCLAdapter) Parse(ctx context.Context, path string, content []byte) (gr
 // Terraform file. Nothing is resolved: the block vocabulary belongs to
 // whatever tool reads the file.
 func hclGenericSymbols(body *sitter.Node, content []byte, pf *graph.ParsedFile) {
-	for _, n := range hclChildren(body) {
+	for _, n := range namedChildren(body) {
 		var kind, name, qname, container string
 		switch n.Type() {
 		case "attribute":
@@ -143,17 +143,6 @@ func hclGenericSymbols(body *sitter.Node, content []byte, pf *graph.ParsedFile) 
 			Range: nodeRange(n), StableKey: "hcl:" + kind + ":" + qname,
 		})
 	}
-}
-
-func hclChildren(n *sitter.Node) []*sitter.Node {
-	if n == nil {
-		return nil
-	}
-	out := make([]*sitter.Node, 0, n.NamedChildCount())
-	for i := 0; i < int(n.NamedChildCount()); i++ {
-		out = append(out, n.NamedChild(i))
-	}
-	return out
 }
 
 // hclBlockHeader returns a block's type and its labels. ok is false when a
@@ -204,7 +193,7 @@ func hclLiteralString(n *sitter.Node, content []byte) (string, bool) {
 // hclLiteralAttribute is the literal string value of the attribute `name`
 // directly in body.
 func hclLiteralAttribute(body *sitter.Node, name string, content []byte) (string, bool) {
-	for _, attr := range hclChildren(body) {
+	for _, attr := range namedChildren(body) {
 		if attr.Type() != "attribute" || nodeText(firstChild(attr, "identifier"), content) != name {
 			continue
 		}
@@ -265,14 +254,14 @@ func (r *hclRefs) walk(n *sitter.Node, shadow map[string]bool) {
 		// body; the collection is evaluated outside it.
 		start := firstChild(n, "template_for_start")
 		inner := hclShadow(shadow)
-		for _, c := range hclChildren(start) {
+		for _, c := range namedChildren(start) {
 			if c.Type() == "identifier" {
 				inner[nodeText(c, r.content)] = true
 			} else {
 				r.walk(c, shadow)
 			}
 		}
-		for _, c := range hclChildren(n) {
+		for _, c := range namedChildren(n) {
 			if c.Type() != "template_for_start" {
 				r.walk(c, inner)
 			}
@@ -281,7 +270,7 @@ func (r *hclRefs) walk(n *sitter.Node, shadow map[string]bool) {
 	case "for_tuple_expr", "for_object_expr":
 		intro := firstChild(n, "for_intro")
 		inner := hclShadow(shadow)
-		for _, c := range hclChildren(intro) {
+		for _, c := range namedChildren(intro) {
 			if c.Type() == "identifier" {
 				inner[nodeText(c, r.content)] = true
 			} else {
@@ -289,7 +278,7 @@ func (r *hclRefs) walk(n *sitter.Node, shadow map[string]bool) {
 				r.walk(c, shadow)
 			}
 		}
-		for _, c := range hclChildren(n) {
+		for _, c := range namedChildren(n) {
 			if c.Type() != "for_intro" {
 				r.walk(c, inner)
 			}
@@ -300,7 +289,7 @@ func (r *hclRefs) walk(n *sitter.Node, shadow map[string]bool) {
 			inner := hclShadow(shadow)
 			inner[labels[0]] = true
 			if body := firstChild(n, "body"); body != nil {
-				for _, attr := range hclChildren(body) {
+				for _, attr := range namedChildren(body) {
 					if attr.Type() == "attribute" && nodeText(firstChild(attr, "identifier"), r.content) == "iterator" {
 						inner[strings.TrimSpace(nodeText(firstChild(attr, "expression"), r.content))] = true
 					}
@@ -313,14 +302,14 @@ func (r *hclRefs) walk(n *sitter.Node, shadow map[string]bool) {
 		if n.NamedChildCount() > 0 {
 			switch n.NamedChild(0).Type() {
 			case "variable_expr":
-				r.traversal(hclChildren(n), shadow)
+				r.traversal(namedChildren(n), shadow)
 			case "operation":
 				// The grammar leaves an operand's attributes and indices as
 				// siblings of the next operand, and hoists the last operand's
 				// out of the operation entirely; in source order each
 				// traversal is a variable_expr and the postfixes after it.
 				tokens := hclOperationTokens(n.NamedChild(0), nil)
-				tokens = append(tokens, hclChildren(n)[1:]...)
+				tokens = append(tokens, namedChildren(n)[1:]...)
 				for i, tok := range tokens {
 					if tok.Type() == "variable_expr" {
 						r.traversal(tokens[i:], shadow)
@@ -340,7 +329,7 @@ func (r *hclRefs) walk(n *sitter.Node, shadow map[string]bool) {
 func hclOperationTokens(n *sitter.Node, out []*sitter.Node) []*sitter.Node {
 	switch n.Type() {
 	case "operation", "binary_operation", "unary_operation":
-		for _, c := range hclChildren(n) {
+		for _, c := range namedChildren(n) {
 			out = hclOperationTokens(c, out)
 		}
 		return out

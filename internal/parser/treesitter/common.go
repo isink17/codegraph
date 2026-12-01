@@ -44,6 +44,18 @@ func findChildren(node *sitter.Node, nodeType string) []*sitter.Node {
 	return out
 }
 
+// namedChildren returns the direct named children in source order.
+func namedChildren(node *sitter.Node) []*sitter.Node {
+	if node == nil {
+		return nil
+	}
+	out := make([]*sitter.Node, 0, node.NamedChildCount())
+	for i := range int(node.NamedChildCount()) {
+		out = append(out, node.NamedChild(i))
+	}
+	return out
+}
+
 // findDescendants walks the subtree and collects all nodes whose Type()
 // matches nodeType.
 func findDescendants(node *sitter.Node, nodeType string) []*sitter.Node {
