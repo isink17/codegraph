@@ -102,13 +102,13 @@ jobs:
           go test -c -o cfml-indexer.test.exe ./internal/indexer
           indexer_build=$?
           if [ "$parser_build" -eq 0 ]; then
-            ./cfml-treesitter.test.exe -test.run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' -test.v > cfml-treesitter.log 2>&1
+            cmd.exe /c cfml-treesitter.test.exe -test.run "^TestCFMLAdapterExtractsMixedSyntaxEvidence$" -test.v > cfml-treesitter.log 2>&1
             parser_status=$?
           else
             parser_status=$parser_build
           fi
           if [ "$indexer_build" -eq 0 ]; then
-            ./cfml-indexer.test.exe -test.run '^TestCFMLImportLifecycleAndFreshParity$' -test.v > cfml-indexer.log 2>&1
+            cmd.exe /c cfml-indexer.test.exe -test.run "^TestCFMLImportLifecycleAndFreshParity$" -test.v > cfml-indexer.log 2>&1
             indexer_status=$?
           else
             indexer_status=$indexer_build
