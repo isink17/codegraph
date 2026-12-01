@@ -94,31 +94,26 @@ jobs:
       - name: Diagnose standalone CFML test processes
         id: cfml-diagnostics
         continue-on-error: true
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
+          $ErrorActionPreference = 'Continue'
           go test -c -o cfml-treesitter.test.exe ./internal/parser/treesitter
-          parser_build=$?
+          $parser_build = $LASTEXITCODE
           go test -c -o cfml-indexer.test.exe ./internal/indexer
-          indexer_build=$?
-          if [ "$parser_build" -eq 0 ]; then
-            cmd.exe /c "cfml-treesitter.test.exe -test.run ^TestCFMLAdapterExtractsMixedSyntaxEvidence$ -test.v" > cfml-treesitter.log 2>&1
-            parser_status=$?
-          else
-            parser_status=$parser_build
-          fi
-          if [ "$indexer_build" -eq 0 ]; then
-            cmd.exe /c "cfml-indexer.test.exe -test.run ^TestCFMLImportLifecycleAndFreshParity$ -test.v" > cfml-indexer.log 2>&1
-            indexer_status=$?
-          else
-            indexer_status=$indexer_build
-          fi
-          {
-            echo "parser_build=$parser_build"
-            echo "parser_process_exit=$parser_status"
-            echo "indexer_build=$indexer_build"
-            echo "indexer_process_exit=$indexer_status"
-          } | tee cfml-diagnostics.txt
+          $indexer_build = $LASTEXITCODE
+          if ($parser_build -eq 0) {
+            & .\cfml-treesitter.test.exe -test.run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' -test.v *> cfml-treesitter.log
+            $parser_status = $LASTEXITCODE
+          } else {
+            $parser_status = $parser_build
+          }
+          if ($indexer_build -eq 0) {
+            & .\cfml-indexer.test.exe -test.run '^TestCFMLImportLifecycleAndFreshParity$' -test.v *> cfml-indexer.log
+            $indexer_status = $LASTEXITCODE
+          } else {
+            $indexer_status = $indexer_build
+          }
+          @("parser_build=$parser_build", "parser_process_exit=$parser_status", "indexer_build=$indexer_build", "indexer_process_exit=$indexer_status") | Tee-Object cfml-diagnostics.txt
           exit 0
 
       - name: Upload CFML diagnostics
