@@ -385,6 +385,24 @@ end
 	}
 }
 
+func TestRubyBareIdentifierCallsKeepSingletonMethodOwnerScope(t *testing.T) {
+	const src = `class Widget
+  def self.outer
+    class << (helper = Object.new)
+    end
+    helper
+  end
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "singleton_owner.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRubyCallAtLine(p, "helper", 5) || hasRubyReferenceAtLine(p, "helper", 5) {
+		t.Fatalf("singleton-method owner lost receiver binding: edges=%+v refs=%+v", p.Edges, p.References)
+	}
+}
+
 func TestRubyBareIdentifierCallsKeepReceiverExpressionBindingsInOuterScope(t *testing.T) {
 	const src = `def outer
   class << (/(?<helper>x)/ =~ "x"; Object.new)
@@ -408,6 +426,7 @@ func TestRubyBareIdentifierCallsKeepNestedReceiverEvaluationWithOuterScope(t *te
     end
     Object.new
   end).run
+  end
   helper
 end
 `
@@ -415,7 +434,7 @@ end
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hasRubyCallAtLine(p, "helper", 7) || hasRubyReferenceAtLine(p, "helper", 7) {
+	if hasRubyCallAtLine(p, "helper", 8) || hasRubyReferenceAtLine(p, "helper", 8) {
 		t.Fatalf("nested receiver assignment did not bind in outer scope: edges=%+v refs=%+v", p.Edges, p.References)
 	}
 }

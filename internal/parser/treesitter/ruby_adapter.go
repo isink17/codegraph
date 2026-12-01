@@ -739,6 +739,9 @@ func rubyReceiverExpressionInScope(node, owner *sitter.Node) bool {
 			}
 			return false
 		case "singleton_method":
+			if ancestor == owner {
+				return true
+			}
 			if rubyReceiverContains(childByFieldName(ancestor, "object"), receiverOwner) {
 				continue
 			}
