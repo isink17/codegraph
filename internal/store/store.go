@@ -4706,17 +4706,23 @@ func (s *Store) resolveEdgesRepoWide(ctx context.Context, repoID int64, language
 		}
 	}
 	// Scala calls: the same, for local defs; see scala_scope.go.
-	if n, err := resolveScalaScope(ctx, tx, repoID, scope.only("scala")); err != nil {
-		return 0, err
-	} else {
-		totalResolved += n
+	// Scala and Dart have no veto table consumed by the generic resolver. Skip
+	// their parser-owned scans when the language is outside a scoped pass.
+	if scope.has("scala") {
+		if n, err := resolveScalaScope(ctx, tx, repoID, nil); err != nil {
+			return 0, err
+		} else {
+			totalResolved += n
+		}
 	}
 	// Dart calls: the same, for local and top-level functions; see
 	// dart_scope.go.
-	if n, err := resolveDartScope(ctx, tx, repoID, scope.only("dart")); err != nil {
-		return 0, err
-	} else {
-		totalResolved += n
+	if scope.has("dart") {
+		if n, err := resolveDartScope(ctx, tx, repoID, nil); err != nil {
+			return 0, err
+		} else {
+			totalResolved += n
+		}
 	}
 	// Terraform references: bound within their module directory or left
 	// unresolved; hclScopeVetoSQL keeps every strategy below off them. See
