@@ -215,6 +215,9 @@ trust state is promoted from a successful export or hash.
 explicit consumer. It binds compiler, source, and classpath observations to one
 artifact and current fingerprint, but has no caller in the resolver or Store;
 matching metadata never promotes diagnostic evidence to trusted JVM identity.
+The current compiler probe lacks independently authenticated repository/build
+provenance, so this gate deliberately rejects otherwise matching complete
+compiler bundles until that proof exists.
 
 ## Opt-in Kotlin task source snapshot
 

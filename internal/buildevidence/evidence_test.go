@@ -119,6 +119,10 @@ func TestSemanticResolutionBundleRequiresCorrelatedCompilerIdentity(t *testing.T
 	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "callback execution") {
 		t.Fatalf("non-executed compiler probe accepted: %v", err)
 	}
+	probe.CallbackExecuted = true
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "independently authenticated") {
+		t.Fatalf("diagnostic compiler probe promoted without independent provenance: %v", err)
+	}
 }
 
 func TestArtifactRejectsMalformedVersionAndUnknownFields(t *testing.T) {

@@ -395,6 +395,7 @@ func ValidateSemanticResolutionBundle(a Artifact, probe *CompilerProbe, classpat
 		if err := match("compiler probe", probe.RepositoryIdentity, probe.BuildRoot, probe.Project, probe.Compilation, probe.Task, probe.EvidenceFingerprint); err != nil {
 			return err
 		}
+		return errors.New("compiler probe has no independently authenticated repository/build provenance; diagnostic correlation cannot authorize semantic resolution")
 	}
 	if a.Evidence.Dimensions.Dependency.State == Complete {
 		if classpath == nil {
