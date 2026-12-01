@@ -732,14 +732,28 @@ func rubyReceiverExpressionInScope(node, owner *sitter.Node) bool {
 		return false
 	}
 	for ancestor := receiverOwner.Parent(); ancestor != nil; ancestor = ancestor.Parent() {
-		if ancestor.Type() == "method" || ancestor.Type() == "singleton_method" {
+		switch ancestor.Type() {
+		case "singleton_class":
+			if rubyReceiverContains(childByFieldName(ancestor, "value"), receiverOwner) {
+				continue
+			}
+			return false
+		case "singleton_method":
+			if rubyReceiverContains(childByFieldName(ancestor, "object"), receiverOwner) {
+				continue
+			}
+			return false
+		case "method":
 			return ancestor == owner
-		}
-		if ancestor.Type() == "class" || ancestor.Type() == "module" {
+		case "class", "module":
 			return false
 		}
 	}
 	return false
+}
+
+func rubyReceiverContains(container, node *sitter.Node) bool {
+	return container != nil && container.StartByte() <= node.StartByte() && node.EndByte() <= container.EndByte()
 }
 
 func rubyEmitBareCalls(scopes []*rubyBareScope, content []byte, pf *graph.ParsedFile) {

@@ -401,6 +401,43 @@ end
 	}
 }
 
+func TestRubyBareIdentifierCallsKeepNestedReceiverEvaluationWithOuterScope(t *testing.T) {
+	const src = `def outer
+  def (begin
+    def (helper = Object.new).inner
+    end
+    Object.new
+  end).run
+  helper
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "nested_receiver.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRubyCallAtLine(p, "helper", 7) || hasRubyReferenceAtLine(p, "helper", 7) {
+		t.Fatalf("nested receiver assignment did not bind in outer scope: edges=%+v refs=%+v", p.Edges, p.References)
+	}
+}
+
+func TestRubyBareIdentifierCallsRespectNestedSingletonClassBodyBoundary(t *testing.T) {
+	const src = `def outer
+  class << self
+    class << (helper = Object.new)
+    end
+  end
+  helper
+end
+`
+	p, err := NewRuby().Parse(context.Background(), "nested_singleton_body.rb", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRubyCallAtLine(p, "helper", 6) {
+		t.Fatalf("nested singleton-class body binding leaked into outer method: %+v", p.Edges)
+	}
+}
+
 func hasRubyCallAtLine(p graph.ParsedFile, name string, line int) bool {
 	for _, e := range p.Edges {
 		if e.Kind == "calls" && e.DstName == name && e.Line == line {
