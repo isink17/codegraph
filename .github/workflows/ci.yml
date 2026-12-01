@@ -91,6 +91,47 @@ jobs:
       - name: Build
         run: go build ./cmd/codegraph
 
+      - name: Diagnose standalone CFML test processes
+        id: cfml-diagnostics
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          go test -c -o cfml-treesitter.test.exe ./internal/parser/treesitter
+          parser_build=$?
+          go test -c -o cfml-indexer.test.exe ./internal/indexer
+          indexer_build=$?
+          if [ "$parser_build" -eq 0 ]; then
+            ./cfml-treesitter.test.exe -test.run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' -test.v > cfml-treesitter.log 2>&1
+            parser_status=$?
+          else
+            parser_status=$parser_build
+          fi
+          if [ "$indexer_build" -eq 0 ]; then
+            ./cfml-indexer.test.exe -test.run '^TestCFMLImportLifecycleAndFreshParity$' -test.v > cfml-indexer.log 2>&1
+            indexer_status=$?
+          else
+            indexer_status=$indexer_build
+          fi
+          {
+            echo "parser_build=$parser_build"
+            echo "parser_process_exit=$parser_status"
+            echo "indexer_build=$indexer_build"
+            echo "indexer_process_exit=$indexer_status"
+          } | tee cfml-diagnostics.txt
+          exit 0
+
+      - name: Upload CFML diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfml-windows-diagnostics
+          path: |
+            cfml-diagnostics.txt
+            cfml-treesitter.log
+            cfml-indexer.log
+          retention-days: 14
+
       - name: Run tests
         shell: bash
         run: |
