@@ -68,6 +68,7 @@ type RunConfig struct {
 	IncludeCallers bool `json:"include_callers"`
 	Runs           int  `json:"runs"`
 	Warmup         int  `json:"warmup"`
+	Diagnostics    bool `json:"diagnostics,omitempty"`
 	// SelectedQueries and DatasetQueries make a -only subset visible on the
 	// face of the report. They also take part in the comparison refusal, so a
 	// subset is never compared against a full run.
@@ -108,13 +109,14 @@ type StageResult struct {
 
 // QueryResult is one frozen query's full outcome.
 type QueryResult struct {
-	ID       string      `json:"id"`
-	Corpus   string      `json:"corpus"`
-	Category string      `json:"category"`
-	HeldOut  bool        `json:"held_out"`
-	Truth    string      `json:"truth"`
-	Search   StageResult `json:"search"`
-	Context  StageResult `json:"context"`
+	ID         string               `json:"id"`
+	Corpus     string               `json:"corpus"`
+	Category   string               `json:"category"`
+	HeldOut    bool                 `json:"held_out"`
+	Truth      string               `json:"truth"`
+	Search     StageResult          `json:"search"`
+	Context    StageResult          `json:"context"`
+	Diagnostic *RetrievalDiagnostic `json:"diagnostic,omitempty"`
 }
 
 // CorpusCheck records the identity validation of one corpus.
@@ -200,6 +202,8 @@ func run(args []string, stdout io.Writer) error {
 	runs := fs.Int("runs", 10, "measured samples per stage per query")
 	warmup := fs.Int("warmup", 2, "unmeasured samples per stage per query")
 	maxTokens := fs.Int("max-tokens", 9000, "context_for_task token budget")
+	searchLimit := fs.Int("search-limit", 30, "semantic search candidate cap")
+	diagnostics := fs.Bool("diagnostics", false, "include tuning diagnostics for non-held-out queries")
 	compare := fs.String("compare", "", "after the run, emit a comparison against this earlier report instead of the report itself")
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
@@ -219,12 +223,15 @@ func run(args []string, stdout io.Writer) error {
 	if *warmup < 0 {
 		return fmt.Errorf("-warmup must be >= 0, got %d", *warmup)
 	}
+	if *searchLimit < 1 {
+		return fmt.Errorf("-search-limit must be >= 1, got %d", *searchLimit)
+	}
 
 	ds, err := LoadDataset(*datasetPath)
 	if err != nil {
 		return err
 	}
-	selected, err := selectQueries(ds, *only)
+	selected, err := selectQueries(ds, *only, *diagnostics)
 	if err != nil {
 		return err
 	}
@@ -251,8 +258,9 @@ func run(args []string, stdout io.Writer) error {
 			report.Binary.SHA256, *expectBinary)
 	}
 	report.Config = RunConfig{
-		SearchLimit: 30, MaxFiles: 10, MaxSymbols: 30, MaxTokens: *maxTokens,
+		SearchLimit: *searchLimit, MaxFiles: 10, MaxSymbols: 30, MaxTokens: *maxTokens,
 		IncludeTests: true, IncludeCallers: true, Runs: *runs, Warmup: *warmup,
+		Diagnostics:     *diagnostics,
 		SelectedQueries: len(selected), DatasetQueries: len(ds.Queries),
 	}
 
@@ -316,20 +324,27 @@ func run(args []string, stdout io.Writer) error {
 	return os.WriteFile(*out, enc, 0o644)
 }
 
-func selectQueries(ds *Dataset, only string) ([]Query, error) {
-	if strings.TrimSpace(only) == "" {
-		return ds.Queries, nil
-	}
+func selectQueries(ds *Dataset, only string, diagnostics bool) ([]Query, error) {
 	want := map[string]bool{}
-	for _, id := range strings.Split(only, ",") {
-		id = strings.TrimSpace(id)
-		if id != "" {
-			want[id] = true
+	if strings.TrimSpace(only) != "" {
+		for _, id := range strings.Split(only, ",") {
+			id = strings.TrimSpace(id)
+			if id != "" {
+				want[id] = true
+			}
 		}
 	}
+	explicitSelection := len(want) > 0
 	var out []Query
 	for _, q := range ds.Queries {
-		if want[q.ID] {
+		selected := !explicitSelection || want[q.ID]
+		if selected && diagnostics && q.HeldOut {
+			if explicitSelection {
+				return nil, fmt.Errorf("diagnostics cannot select held-out query %q; omit it or disable -diagnostics for authorized held-out evaluation", q.ID)
+			}
+			continue
+		}
+		if selected {
 			out = append(out, q)
 			delete(want, q.ID)
 		}
@@ -361,9 +376,10 @@ func corporaUsedBy(ds *Dataset, queries []Query) []string {
 
 // openedCorpus is one indexed corpus held open read-only for the run.
 type openedCorpus struct {
-	store  *store.Store
-	svc    *query.Service
-	repoID int64
+	store   *store.Store
+	svc     *query.Service
+	repoID  int64
+	indexed map[string]bool
 }
 
 func (o *openedCorpus) close() {
@@ -391,6 +407,11 @@ func openCorpus(ctx context.Context, corpus Corpus, root string) (*openedCorpus,
 		_ = s.Close()
 		return nil, check, fmt.Errorf("corpus %q: %s holds no graph for %s", corpus.Name, dbPath, root)
 	}
+	indexed, err := (&openedCorpus{store: s, repoID: repo.ID}).indexedFiles(ctx)
+	if err != nil {
+		_ = s.Close()
+		return nil, check, fmt.Errorf("corpus %q: list indexed files: %w", corpus.Name, err)
+	}
 	stats, err := s.Stats(ctx, repo.ID)
 	if err != nil {
 		_ = s.Close()
@@ -403,7 +424,7 @@ func openCorpus(ctx context.Context, corpus Corpus, root string) (*openedCorpus,
 	check.Observed.References = stats.References
 	check.Observed.Edges = stats.Edges
 	check.Match = check.matches()
-	return &openedCorpus{store: s, svc: query.New(s, nil), repoID: repo.ID}, check, nil
+	return &openedCorpus{store: s, svc: query.New(s, nil), repoID: repo.ID, indexed: indexed}, check, nil
 }
 
 // matches reports whether the indexed corpus is the one the dataset labels
@@ -456,6 +477,9 @@ func verifyLabelledFiles(ctx context.Context, c *openedCorpus, corpus string, qu
 // indexedFiles reads every live file path in the corpus, paging because
 // ListFiles caps a page at the shared public page size.
 func (o *openedCorpus) indexedFiles(ctx context.Context) (map[string]bool, error) {
+	if o.indexed != nil {
+		return o.indexed, nil
+	}
 	out := map[string]bool{}
 	const page = 500
 	for offset := 0; ; offset += page {
@@ -510,6 +534,13 @@ func runQuery(ctx context.Context, c *openedCorpus, q Query, cfg RunConfig) (Que
 	if res.Search, err = searchStageResult(q, hits); err != nil {
 		return res, err
 	}
+	if diagnosticsEnabled(cfg, q) {
+		diagnosticStart := time.Now()
+		d := diagnostic(q, hits, c.indexed)
+		d.Graph, _ = graphDiagnostic(ctx, c.svc, c.repoID, q, hits)
+		d.LatencyMS = latency.Millis(time.Since(diagnosticStart))
+		res.Diagnostic = &d
+	}
 	if res.Search.Latency, err = measure(searchCall, cfg); err != nil {
 		return res, err
 	}
@@ -526,6 +557,8 @@ func runQuery(ctx context.Context, c *openedCorpus, q Query, cfg RunConfig) (Que
 	}
 	return res, nil
 }
+
+func diagnosticsEnabled(cfg RunConfig, q Query) bool { return cfg.Diagnostics && !q.HeldOut }
 
 func searchStageResult(q Query, hits []map[string]any) (StageResult, error) {
 	out := StageResult{Stage: StageSearch, Files: []string{}, Symbols: []ReturnedSymbol{}}
