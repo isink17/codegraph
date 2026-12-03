@@ -375,7 +375,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		}
 		var matches []kotlinScopeSymbol
 		for _, s := range syms {
-			if s.language == "kotlin" && s.kind == "function" && s.qname == parent.qname+"."+e.name && kotlinOverrideCompatible(source, s, overrideImports, syms) {
+			if s.language == "kotlin" && s.kind == "function" && s.qname == parent.qname+"."+e.name && kotlinInterfaceOwner(parent, syms) && source.visibility == "public" && s.visibility == "public" && kotlinOverrideCompatible(source, s, overrideImports, syms) {
 				matches = append(matches, s)
 			}
 		}

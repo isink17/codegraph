@@ -2,6 +2,29 @@ package store
 
 import "testing"
 
+func TestKotlinTypeIdentityRequiresUniqueLiveProvider(t *testing.T) {
+	cases := []struct {
+		name        string
+		syntax, pkg string
+		imports     []kotlinScopeImport
+		syms        []kotlinScopeSymbol
+		want        string
+	}{
+		{"explicit unique", "Request", "child", []kotlinScopeImport{{source: "shared.Request", local: "Request"}}, []kotlinScopeSymbol{{qname: "shared.Request", kind: "class", language: "kotlin"}}, "shared.Request"},
+		{"explicit duplicate", "Request", "child", []kotlinScopeImport{{source: "shared.Request", local: "Request"}}, []kotlinScopeSymbol{{qname: "shared.Request", kind: "class", language: "kotlin"}, {qname: "shared.Request", kind: "class", language: "kotlin"}}, ""},
+		{"conflict first", "Request", "child", []kotlinScopeImport{{source: "a.Request", local: "Request"}, {source: "b.Request", local: "Request"}}, []kotlinScopeSymbol{{qname: "a.Request", kind: "class", language: "kotlin"}, {qname: "b.Request", kind: "class", language: "kotlin"}}, ""},
+		{"conflict reversed", "Request", "child", []kotlinScopeImport{{source: "b.Request", local: "Request"}, {source: "a.Request", local: "Request"}}, []kotlinScopeSymbol{{qname: "a.Request", kind: "class", language: "kotlin"}, {qname: "b.Request", kind: "class", language: "kotlin"}}, ""},
+		{"default duplicate", "Request", "", nil, []kotlinScopeSymbol{{qname: "Request", kind: "class", language: "kotlin"}, {qname: "Request", kind: "class", language: "kotlin"}}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := kotlinTypeIdentity(tc.syntax, tc.pkg, tc.imports, tc.syms); got != tc.want {
+				t.Fatalf("identity=%q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestKotlinMemberRefusesNonCallableDeclaration(t *testing.T) {
 	e := kotlinScopeEdge{file: 1, name: "this.Inner", pkg: "", container: "Outer"}
 	owner := kotlinScopeSymbol{id: 1, name: "Outer", qname: "Outer", kind: "class", pkg: "", container: "Outer", language: "kotlin"}
