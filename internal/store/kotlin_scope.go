@@ -22,8 +22,9 @@ type kotlinScopeImport struct {
 }
 
 type kotlinScopeEdge struct {
-	id, file                             int64
+	id, file, src                        int64
 	name, kind, evidence, pkg, container string
+	srcKind, srcQualified                string
 	callArity                            sql.NullInt64
 }
 
@@ -36,14 +37,14 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 	}
 	var edges []kotlinScopeEdge
 	if err := sqliteBatchedQuery(ctx, q, `SELECT e.id,e.dst_name,e.edge_kind,e.evidence,e.file_id,e.call_arity,
-		COALESCE(fs.package_name,''),s.container_name
+		e.src_symbol_id,s.kind,s.qualified_name,COALESCE(fs.package_name,''),s.container_name
 		FROM edges e JOIN files f ON f.id=e.file_id JOIN symbols s ON s.id=e.src_symbol_id
 		JOIN file_scope_evidence fs ON fs.repo_id=e.repo_id AND fs.file_id=e.file_id
 		WHERE e.repo_id=? AND f.language='kotlin' AND e.dst_symbol_id IS NULL`, " AND e.id IN (%s)",
 		[]any{repoID}, int64SliceToAny(sortedIDs(only)), len(only) > 0,
 		func(rows *sql.Rows) error {
 			var e kotlinScopeEdge
-			if err := rows.Scan(&e.id, &e.name, &e.kind, &e.evidence, &e.file, &e.callArity, &e.pkg, &e.container); err != nil {
+			if err := rows.Scan(&e.id, &e.name, &e.kind, &e.evidence, &e.file, &e.callArity, &e.src, &e.srcKind, &e.srcQualified, &e.pkg, &e.container); err != nil {
 				return err
 			}
 			edges = append(edges, e)
@@ -164,7 +165,18 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		var dst kotlinScopeSymbol
 		strategy := ""
 		kind := e.kind
-		if e.evidence == graph.KotlinUnprovenThisReceiverEvidence {
+		if e.kind == EdgeKindTypeHierarchy {
+			typeEdge := e
+			if typeEdge.pkg == "" {
+				if i := strings.LastIndex(typeEdge.srcQualified, "."); i > 0 {
+					typeEdge.pkg = typeEdge.srcQualified[:i]
+				}
+			}
+			candidate := kotlinType(e.name, typeEdge, syms, imports[e.file])
+			if candidate.id != 0 && (candidate.kind == "class" || candidate.kind == "interface") && (e.srcKind == "class" || e.srcKind == "interface") {
+				dst, strategy = candidate, ResolutionStrategyKotlinTypeHierarchy
+			}
+		} else if e.evidence == graph.KotlinUnprovenThisReceiverEvidence {
 			continue
 		} else if helper, ok := strings.CutPrefix(e.evidence, graph.KotlinOrdinaryLambdaReceiverEvidence); ok && (kotlinPackageExtension(helper, e.pkg, e.file, syms) || kotlinMemberReceiverLambda(helper, e, syms)) {
 			continue

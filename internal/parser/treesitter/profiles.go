@@ -179,7 +179,7 @@ func (a *KotlinAdapter) Profile() parser.Profile {
 	case 9:
 		return treeSitterProfile(a.Language(), 9, true)
 	}
-	return treeSitterProfile(a.Language(), 15, true)
+	return treeSitterProfile(a.Language(), 16, true)
 }
 
 // C# v5 reads using directives from their syntax tokens: a namespace whose

@@ -377,7 +377,7 @@ func (s *Store) findCallersResolved(ctx context.Context, repoID int64, symbol st
 			if err != nil {
 				return "", nil, err
 			}
-			return edgeIDBranch("src_symbol_id", "dst_symbol_id", set, ""), append([]any{repoID}, setArgs...), nil
+			return edgeIDBranch("src_symbol_id", "dst_symbol_id", set, "e.edge_kind <> 'type_hierarchy'"), append([]any{repoID}, setArgs...), nil
 		}
 		return hints.render(ctx, repoID, sets)
 	})
@@ -525,6 +525,6 @@ func (s *Store) findCalleesRows(ctx context.Context, repoID int64, srcIDs []int6
 			return "", nil, err
 		}
 		args := append([]any{repoID}, setArgs...)
-		return edgeIDBranch("dst_symbol_id", "src_symbol_id", set, "e.dst_symbol_id IS NOT NULL"), args, nil
+		return edgeIDBranch("dst_symbol_id", "src_symbol_id", set, "e.dst_symbol_id IS NOT NULL AND e.edge_kind <> 'type_hierarchy'"), args, nil
 	})
 }

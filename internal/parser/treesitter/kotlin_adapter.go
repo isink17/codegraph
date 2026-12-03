@@ -850,6 +850,22 @@ func kotlinAddType(view kotlinDeclarationView, module, parent, kind string, cont
 		}
 	}
 	pf.JVMTypeEvidence = append(pf.JVMTypeEvidence, fact)
+	for _, spec := range findDescendants(node, "delegation_specifier") {
+		typ := firstChild(spec, "user_type")
+		if typ == nil {
+			if invocation := firstChild(spec, "constructor_invocation"); invocation != nil {
+				typ = firstChild(invocation, "user_type")
+			}
+		}
+		if typ == nil {
+			continue
+		}
+		name := nodeText(typ, content)
+		if !kotlinHierarchyType(name) {
+			continue
+		}
+		pf.Edges = append(pf.Edges, graph.Edge{DstName: name, Kind: graph.KotlinTypeHierarchyEdgeKind, Evidence: "kotlin:source_hierarchy", Line: int(spec.StartPoint().Row) + 1})
+	}
 
 	body := childByFieldName(node, "body")
 	if body == nil {
@@ -862,6 +878,18 @@ func kotlinAddType(view kotlinDeclarationView, module, parent, kind string, cont
 		}
 		kotlinExtractSymbols(body, module, nextContainer, "type", content, imports, nil, pf)
 	}
+}
+
+func kotlinHierarchyType(name string) bool {
+	if name == "" || strings.ContainsAny(name, "<>(),?") {
+		return false
+	}
+	for _, part := range strings.Split(name, ".") {
+		if !kotlinPlainJavaIdentifier(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func kotlinAddFunction(view kotlinDeclarationView, module, container string, content []byte, imports []graph.ScopeImport, pf *graph.ParsedFile) {
