@@ -97,7 +97,7 @@ func TestFindDeadCodeSkipsLanguagesWithoutCallGraph(t *testing.T) {
 
 	// One Kotlin file lost its call graph: the language is mixed, so a missing
 	// caller may sit in the symbols-only file.
-	kt1 := seedDeadCodeFile(t, s, repo.ID, deadCodeSeedFile{"e/A.kt", "kotlin", "treesitter:kotlin:v16", true})
+	kt1 := seedDeadCodeFile(t, s, repo.ID, deadCodeSeedFile{"e/A.kt", "kotlin", "treesitter:kotlin:v17", true})
 	seedDeadCodeSymbol(t, s, repo.ID, kt1, "kotlin", "ktFn")
 	kt2 := seedDeadCodeFile(t, s, repo.ID, deadCodeSeedFile{"e/B.kt", "kotlin", "heuristic:kotlin:v1", false})
 	seedDeadCodeSymbol(t, s, repo.ID, kt2, "kotlin", "ktOther")
