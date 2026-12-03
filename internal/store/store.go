@@ -3031,10 +3031,10 @@ func insertParsedFileGraph(
 		edgeArgs := make([]any, 0, min(len(parsed.Edges), sqliteEdgeValuesBatchRows)*9)
 		for _, edge := range parsed.Edges {
 			attribution := srcChooser.attribute(edge.Line, edge.Col)
-			srcID := attribution.id
-			if srcID == 0 && edge.Kind == EdgeKindTypeHierarchy {
-				srcID = srcChooser.attributeType(edge.Line, edge.Col).id
+			if edge.Kind == EdgeKindTypeHierarchy {
+				attribution = srcChooser.attributeType(edge.Line, edge.Col)
 			}
+			srcID := attribution.id
 			if srcID == 0 {
 				if stats != nil {
 					stats.EdgeSourceDroppedUnattributable++

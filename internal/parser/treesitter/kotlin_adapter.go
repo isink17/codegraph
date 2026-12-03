@@ -861,14 +861,14 @@ func kotlinAddType(view kotlinDeclarationView, module, parent, kind string, cont
 				typ = firstChild(invocation, "user_type")
 			}
 		}
-		if typ == nil {
+		if typ == nil || node.HasError() || spec.HasError() || typeParams || strings.Contains(nodeText(spec, content), " by ") {
 			continue
 		}
 		name := nodeText(typ, content)
 		if !kotlinHierarchyType(name) {
 			continue
 		}
-		pf.Edges = append(pf.Edges, graph.Edge{DstName: name, Kind: graph.KotlinTypeHierarchyEdgeKind, Evidence: "kotlin:source_hierarchy", Line: int(spec.StartPoint().Row) + 1})
+		pf.Edges = append(pf.Edges, graph.Edge{DstName: name, Kind: graph.KotlinTypeHierarchyEdgeKind, Evidence: "kotlin:source_hierarchy", Line: int(spec.StartPoint().Row) + 1, Col: int(spec.StartPoint().Column)})
 	}
 
 	body := childByFieldName(node, "body")
