@@ -11,3 +11,19 @@ func TestKotlinMemberRefusesNonCallableDeclaration(t *testing.T) {
 		t.Fatalf("non-callable Kotlin declaration resolved as a member: %+v", got)
 	}
 }
+
+func TestKotlinHierarchyRefusesConflictingExplicitImportsRegardlessOfOrder(t *testing.T) {
+	e := kotlinScopeEdge{file: 1, name: "Call", pkg: "demo", srcKind: "class"}
+	syms := []kotlinScopeSymbol{
+		{id: 1, name: "Call", qname: "a.Call", kind: "interface", pkg: "a", language: "kotlin"},
+		{id: 2, name: "Call", qname: "b.Call", kind: "interface", pkg: "b", language: "kotlin"},
+	}
+	for _, imports := range [][]kotlinScopeImport{
+		{{source: "a.Call", local: "Call"}, {source: "b.Call", local: "Call"}},
+		{{source: "b.Call", local: "Call"}, {source: "a.Call", local: "Call"}},
+	} {
+		if got := kotlinHierarchyType("Call", e, syms, imports); got.id != 0 {
+			t.Fatalf("conflicting imports resolved as %+v", got)
+		}
+	}
+}

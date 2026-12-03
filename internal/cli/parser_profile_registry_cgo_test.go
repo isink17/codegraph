@@ -28,7 +28,7 @@ func TestCgoRegistryProfiles(t *testing.T) {
 			want = "treesitter:csharp:v6"
 		}
 		if lang.Language == "kotlin" {
-			want = "treesitter:kotlin:v15"
+			want = "treesitter:kotlin:v16"
 		}
 		if lang.Language == "java" {
 			want = "treesitter:java:v14"
