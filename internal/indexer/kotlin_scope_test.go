@@ -606,6 +606,7 @@ class RealCall : Call { override fun execute(): Response = ResponseImpl() }
 class OtherCall : Call {
  override fun execute(): Response = ResponseImpl()
 }
+
 class ResponseImpl : Response
 open class Base
 class Derived : Base()`,
@@ -687,4 +688,38 @@ fun run(): Response = newCall().execute()`,
 		t.Fatalf("ordinary call neighbor missing from context: %#v", neighbors[1].Callees)
 	}
 	r.assertFreshParity(t, "CG142 interface dispatch observation")
+}
+
+func TestCG142KotlinHierarchyExplicitImportLifecycle(t *testing.T) {
+	r := newLifecycleRepo(t, tree{
+		"Call.kt":     "package demo\ninterface Call",
+		"Consumer.kt": "package demo\nimport external.Call\nclass RealCall : Call",
+	})
+	assertHierarchy := func(want string) {
+		var got string
+		err := r.raw(t).QueryRow(`SELECT COALESCE(dst.qualified_name,'') FROM edges e LEFT JOIN symbols src ON src.id=e.src_symbol_id LEFT JOIN symbols dst ON dst.id=e.dst_symbol_id WHERE e.repo_id=? AND src.qualified_name='demo.RealCall' AND e.edge_kind='type_hierarchy'`, r.repoID).Scan(&got)
+		if want == "" {
+			if err == nil && got != "" {
+				t.Fatalf("hierarchy unexpectedly resolved to %q", got)
+			}
+			return
+		}
+		if err != nil || got != want {
+			t.Fatalf("hierarchy target=%q err=%v want=%q", got, err, want)
+		}
+	}
+	assertHierarchy("")
+	r.write(t, "External.kt", "package external\ninterface Call")
+	r.update(t, "External.kt")
+	assertHierarchy("external.Call")
+	r.remove(t, "External.kt")
+	r.update(t, "External.kt")
+	assertHierarchy("")
+	r.write(t, "External.kt", "package external\ninterface Call")
+	r.update(t, "External.kt")
+	assertHierarchy("external.Call")
+	r.write(t, "Other.kt", "package external\ninterface Call")
+	r.update(t, "Other.kt")
+	assertHierarchy("")
+	r.assertFreshParity(t, "hierarchy explicit-import lifecycle")
 }

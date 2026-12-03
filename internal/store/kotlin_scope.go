@@ -175,7 +175,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 					typeEdge.pkg = typeEdge.srcQualified[:i]
 				}
 			}
-			candidate := kotlinType(e.name, typeEdge, syms, imports[e.file])
+			candidate := kotlinHierarchyType(e.name, typeEdge, syms, imports[e.file])
 			if candidate.id != 0 && (candidate.kind == "class" || candidate.kind == "interface") && (e.srcKind == "class" || e.srcKind == "interface") {
 				dst, strategy = candidate, ResolutionStrategyKotlinTypeHierarchy
 			}
@@ -321,6 +321,26 @@ func kotlinType(name string, e kotlinScopeEdge, syms []kotlinScopeSymbol, import
 		}
 	}
 	return kotlinUnique(c)
+}
+
+// kotlinHierarchyType is stricter than ordinary Kotlin call lookup: an
+// explicit type import owns the spelling, even when its provider is absent.
+// Falling back to same-package candidates would silently bind a different
+// declaration.
+func kotlinHierarchyType(name string, e kotlinScopeEdge, syms []kotlinScopeSymbol, imports []kotlinScopeImport) kotlinScopeSymbol {
+	for _, imp := range imports {
+		if imp.wildcard || imp.local != name {
+			continue
+		}
+		var matches []kotlinScopeSymbol
+		for _, s := range syms {
+			if s.qname == imp.source && kotlinTypeEligible(s) && kotlinVisible(s, e) {
+				matches = append(matches, s)
+			}
+		}
+		return kotlinUnique(matches)
+	}
+	return kotlinType(name, e, syms, imports)
 }
 
 func kotlinBare(e kotlinScopeEdge, syms []kotlinScopeSymbol, imports []kotlinScopeImport) (kotlinScopeSymbol, string, int) {
