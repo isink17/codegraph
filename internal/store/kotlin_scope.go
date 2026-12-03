@@ -102,8 +102,23 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			}
 		}
 	}
-	scopeFileIDs := sortedIDs(fileIDs)
-	if err := sqliteBatchedIDQuery(ctx, q, scopeFileIDs,
+	var candidateFileIDs []int64
+	rows, err := q.QueryContext(ctx, `SELECT id FROM files WHERE repo_id=? AND language IN ('java','kotlin') AND is_deleted=0`, repoID)
+	if err != nil {
+		return 0, err
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		candidateFileIDs = append(candidateFileIDs, id)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := sqliteBatchedIDQuery(ctx, q, candidateFileIDs,
 		`SELECT source_specifier,imported_name,wildcard FROM scope_import_evidence WHERE repo_id=? AND language='kotlin' AND file_id IN (`,
 		[]any{repoID}, func(scan func(...any) error) error {
 			var source, name string
@@ -203,7 +218,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		return 0, err
 	}
 	imports := map[int64][]kotlinScopeImport{}
-	if err := sqliteBatchedIDQuery(ctx, q, scopeFileIDs,
+	if err := sqliteBatchedIDQuery(ctx, q, candidateFileIDs,
 		`SELECT file_id,source_specifier,imported_name,local_name,wildcard FROM scope_import_evidence WHERE repo_id=? AND language='kotlin' AND file_id IN (`,
 		[]any{repoID}, func(scan func(...any) error) error {
 			var file int64
@@ -224,7 +239,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 	}, 0)
 	hierarchy := map[int64]int64{}
 	hierarchyAmbiguous := map[int64]bool{}
-	rows, err := q.QueryContext(ctx, `SELECT src_symbol_id,dst_symbol_id FROM edges WHERE repo_id=? AND edge_kind=? AND dst_symbol_id IS NOT NULL AND resolution_confidence='high'`, repoID, EdgeKindTypeHierarchy)
+	rows, err = q.QueryContext(ctx, `SELECT src_symbol_id,dst_symbol_id FROM edges WHERE repo_id=? AND edge_kind=? AND dst_symbol_id IS NOT NULL AND resolution_confidence='high'`, repoID, EdgeKindTypeHierarchy)
 	if err != nil {
 		return 0, err
 	}
@@ -405,6 +420,17 @@ func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, imports map[int64
 	return kotlinTypeIdentity(child.resultType, child.pkg, imports[child.file], syms) != "" && kotlinTypeIdentity(child.resultType, child.pkg, imports[child.file], syms) == kotlinTypeIdentity(parent.resultType, parent.pkg, imports[parent.file], syms)
 }
 
+func kotlinInterfaceOwner(method kotlinScopeSymbol, syms []kotlinScopeSymbol) bool {
+	owner := strings.TrimSuffix(method.qname, "."+method.name)
+	count := 0
+	for _, s := range syms {
+		if s.qname == owner && s.language == "kotlin" && (s.kind == "interface" || (s.kind == "class" && s.declarationKind == "interface")) {
+			count++
+		}
+	}
+	return count == 1
+}
+
 func kotlinParameterOrdinalsComplete(s kotlinScopeSymbol) bool {
 	if len(s.paramOrdinals) != len(s.paramTypes) {
 		return false
@@ -437,41 +463,22 @@ func kotlinTypeIdentity(syntax, pkg string, imports []kotlinScopeImport, syms []
 		if len(jvmUniqueSorted(explicit)) != 1 {
 			return ""
 		}
-		for _, s := range syms {
-			if s.qname == explicit[0] && kotlinTypeEligible(s) {
-				return explicit[0]
-			}
-		}
-		return ""
+		return kotlinUniqueLiveType(explicit[0], syms)
 	}
 	if wildcard {
 		return ""
 	}
 	if strings.Contains(t, ".") {
-		count := 0
-		for _, s := range syms {
-			if s.qname == t && kotlinTypeEligible(s) {
-				count++
-			}
-		}
-		if count == 1 {
-			return t
-		}
-		return ""
+		return kotlinUniqueLiveType(t, syms)
 	}
 	if pkg == "" {
-		count := 0
-		for _, s := range syms {
-			if s.qname == t && kotlinTypeEligible(s) {
-				count++
-			}
-		}
-		if count == 1 {
-			return t
-		}
-		return ""
+		return kotlinUniqueLiveType(t, syms)
 	}
 	qname := pkg + "." + t
+	return kotlinUniqueLiveType(qname, syms)
+}
+
+func kotlinUniqueLiveType(qname string, syms []kotlinScopeSymbol) string {
 	count := 0
 	for _, s := range syms {
 		if s.qname == qname && kotlinTypeEligible(s) {
