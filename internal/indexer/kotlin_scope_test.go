@@ -745,3 +745,70 @@ func TestCG142KotlinHierarchyExplicitImportLifecycle(t *testing.T) {
 	assertHierarchy("")
 	r.assertFreshParity(t, "hierarchy explicit-import lifecycle")
 }
+
+func TestCG142KotlinOverrideIdentityAndPersistedLifecycle(t *testing.T) {
+	parent := `package api
+class Request
+class Result
+interface Parent { fun run(x: Request): Result }`
+	child := `package impl
+import api.Parent
+import api.Request
+import api.Result
+class Child : Parent { override fun run(x: Request): Result = Result() }`
+	r := newLifecycleRepo(t, tree{"api/Parent.kt": parent, "impl/Child.kt": child})
+	stage := "initial"
+	assertOverride := func(want bool) {
+		var n int
+		err := r.raw(t).QueryRow(`SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id=e.src_symbol_id JOIN symbols dst ON dst.id=e.dst_symbol_id WHERE e.repo_id=? AND s.qualified_name='impl.Child.run' AND e.edge_kind='method_override' AND e.resolution_confidence='high'`, r.repoID).Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (n == 1) != want {
+			t.Fatalf("stage=%s override resolved=%v, want %v", stage, n == 1, want)
+		}
+	}
+	assertOverride(true)
+
+	// The parent declaration is already persisted; changing only its type must
+	// clear the old high-confidence override on the incremental path.
+	r.write(t, "api/Parent.kt", `package api
+class Request
+class Result
+class Other
+interface Parent { fun run(x: Other): Result }`)
+	stage = "parent change"
+	r.update(t, "api/Parent.kt")
+	assertOverride(false)
+	r.assertFreshParity(t, "parent signature change")
+
+	// Re-add the exact provider and prove the edge can be recomputed.
+	r.write(t, "api/Parent.kt", parent)
+	r.update(t, "api/Parent.kt")
+	assertOverride(true)
+	r.remove(t, "api/Parent.kt")
+	r.update(t, "api/Parent.kt")
+	assertOverride(false)
+	r.assertFreshParity(t, "parent deletion")
+	r.write(t, "api/Parent.kt", parent)
+	r.update(t, "api/Parent.kt")
+	assertOverride(true)
+
+	// Same spelling, different authenticated provider: ambiguity must refuse.
+	r.write(t, "other/Request.kt", "package api\nclass Request")
+	r.update(t, "other/Request.kt")
+	assertOverride(false)
+	r.assertFreshParity(t, "competing type identity")
+
+	// Unknown evidence and reversed slots are refused, never shortened into a match.
+	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET syntax_state='unknown' WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter' AND ordinal=0`, r.repoID, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.raw(t).Exec(`UPDATE edges SET dst_symbol_id=NULL,resolution_confidence='unresolved',resolution_strategy='' WHERE repo_id=? AND edge_kind='method_override'`, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET ordinal=99 WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter'`, r.repoID, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	assertOverride(false)
+}

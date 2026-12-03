@@ -14,7 +14,10 @@ type kotlinScopeSymbol struct {
 	modifiers, syntaxState, declarationKind, constructorVisibility     string
 	constructorParams                                                  int
 	paramTypes                                                         []string
+	paramStates                                                        []string
 	resultType                                                         string
+	resultState                                                        string
+	typeParams                                                         bool
 	static                                                             sql.NullInt64
 }
 
@@ -42,7 +45,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		e.src_symbol_id,s.kind,s.qualified_name,COALESCE(fs.package_name,''),s.container_name
 		FROM edges e JOIN files f ON f.id=e.file_id JOIN symbols s ON s.id=e.src_symbol_id
 		JOIN file_scope_evidence fs ON fs.repo_id=e.repo_id AND fs.file_id=e.file_id
-		WHERE e.repo_id=? AND f.language='kotlin' AND e.dst_symbol_id IS NULL`, " AND e.id IN (%s)",
+		WHERE e.repo_id=? AND f.language='kotlin' AND (e.dst_symbol_id IS NULL OR e.edge_kind IN ('type_hierarchy','method_override'))`, " AND e.id IN (%s)",
 		[]any{repoID}, int64SliceToAny(sortedIDs(only)), len(only) > 0,
 		func(rows *sql.Rows) error {
 			var e kotlinScopeEdge
@@ -56,6 +59,17 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 	}
 	if len(edges) == 0 {
 		return 0, nil
+	}
+	// Structural Kotlin edges are re-decided as a unit: a provider/type edit can
+	// invalidate an already-resolved child edge without changing its name.
+	if _, err := q.ExecContext(ctx, `UPDATE edges SET dst_symbol_id=NULL,resolution_strategy='',resolution_confidence='' WHERE repo_id=? AND id IN (`+sqlitePlaceholders(len(edges))+`)`, append([]any{repoID}, func() []any {
+		out := make([]any, len(edges))
+		for i := range edges {
+			out[i] = edges[i].id
+		}
+		return out
+	}()...)...); err != nil {
+		return 0, err
 	}
 	vetoRows := make([][]any, 0, len(edges))
 	for _, e := range edges {
@@ -126,7 +140,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			fixed = append(fixed, n)
 		}
 		if err := sqliteBatchedQuery(ctx, q, `SELECT s.id,s.file_id,s.name,s.qualified_name,s.container_name,s.kind,s.visibility,s.signature,COALESCE(fs.package_name,''),f.language,s.is_static,
-			COALESCE(te.modifiers,''),COALESCE(te.syntax_state,''),COALESCE(te.declaration_kind,''),COALESCE(te.constructor_visibility,'unknown'),COALESCE((SELECT COUNT(*) FROM jvm_callable_type_evidence ce WHERE ce.repo_id=s.repo_id AND ce.symbol_id=s.id AND ce.position='parameter'),0)
+			COALESCE(te.modifiers,''),COALESCE(te.syntax_state,''),COALESCE(te.declaration_kind,''),COALESCE(te.constructor_visibility,'unknown'),COALESCE(te.has_type_parameters,0),COALESCE((SELECT COUNT(*) FROM jvm_callable_type_evidence ce WHERE ce.repo_id=s.repo_id AND ce.symbol_id=s.id AND ce.position='parameter'),0)
 		FROM symbols s JOIN files f ON f.id=s.file_id LEFT JOIN file_scope_evidence fs ON fs.repo_id=s.repo_id AND fs.file_id=s.file_id
 		LEFT JOIN jvm_type_evidence te ON te.repo_id=s.repo_id AND te.symbol_id=s.id
 		WHERE s.repo_id=? AND f.language IN ('java','kotlin') AND f.is_deleted=0 AND s.name IN (`+sqlitePlaceholders(len(nameChunk))+`)`,
@@ -134,7 +148,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			fixed, stringSliceToAny(packageList), true,
 			func(rows *sql.Rows) error {
 				var s kotlinScopeSymbol
-				if err := rows.Scan(&s.id, &s.file, &s.name, &s.qname, &s.container, &s.kind, &s.visibility, &s.signature, &s.pkg, &s.language, &s.static, &s.modifiers, &s.syntaxState, &s.declarationKind, &s.constructorVisibility, &s.constructorParams); err != nil {
+				if err := rows.Scan(&s.id, &s.file, &s.name, &s.qname, &s.container, &s.kind, &s.visibility, &s.signature, &s.pkg, &s.language, &s.static, &s.modifiers, &s.syntaxState, &s.declarationKind, &s.constructorVisibility, &s.typeParams, &s.constructorParams); err != nil {
 					return err
 				}
 				syms = append(syms, s)
@@ -152,18 +166,21 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		}
 		return m
 	}()),
-		`SELECT symbol_id,position,syntax,syntax_state FROM jvm_callable_type_evidence WHERE repo_id=? AND symbol_id IN (`, []any{repoID}, func(scan func(...any) error) error {
+		`SELECT symbol_id,position,ordinal,syntax,syntax_state FROM jvm_callable_type_evidence WHERE repo_id=? AND symbol_id IN (`, []any{repoID}, func(scan func(...any) error) error {
 			var id int64
 			var pos, syntax, state string
-			if err := scan(&id, &pos, &syntax, &state); err != nil {
+			var ordinal int
+			if err := scan(&id, &pos, &ordinal, &syntax, &state); err != nil {
 				return err
 			}
 			for i := range syms {
-				if syms[i].id == id && state == "known" {
+				if syms[i].id == id {
 					if pos == "parameter" {
 						syms[i].paramTypes = append(syms[i].paramTypes, syntax)
+						syms[i].paramStates = append(syms[i].paramStates, state)
 					} else if pos == "result" {
 						syms[i].resultType = syntax
+						syms[i].resultState = state
 					}
 				}
 			}
@@ -286,7 +303,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			continue
 		}
 		source, ok := byID[e.src]
-		if !ok || source.kind != "function" || source.signature == "" || source.syntaxState != "known" {
+		if !ok || source.kind != "function" || source.signature == "" || source.syntaxState != "known" || source.typeParams || source.container == source.pkg || source.resultState != "known" || len(source.paramTypes) != len(source.paramStates) {
 			continue
 		}
 		ownerName := source.qname[:strings.LastIndex(source.qname, ".")]
@@ -307,7 +324,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		}
 		var matches []kotlinScopeSymbol
 		for _, s := range syms {
-			if s.language == "kotlin" && s.kind == "function" && s.qname == parent.qname+"."+e.name && kotlinOverrideCompatible(source, s, e, imports[e.file]) {
+			if s.language == "kotlin" && s.kind == "function" && s.qname == parent.qname+"."+e.name && kotlinOverrideCompatible(source, s, imports, syms) {
 				matches = append(matches, s)
 			}
 		}
@@ -338,37 +355,66 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 	return len(res), err
 }
 
-func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, e kotlinScopeEdge, imports []kotlinScopeImport) bool {
+func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, imports map[int64][]kotlinScopeImport, syms []kotlinScopeSymbol) bool {
 	if child.syntaxState != "known" || parent.syntaxState != "known" || child.visibility != parent.visibility ||
 		kotlinHasModifier(child.modifiers, "abstract") || kotlinHasModifier(child.modifiers, "open") ||
-		len(child.paramTypes) != len(parent.paramTypes) || child.resultType == "" || parent.resultType == "" {
+		child.typeParams || parent.typeParams || child.container == child.pkg || parent.container == parent.pkg || child.resultState != "known" || parent.resultState != "known" || len(child.paramTypes) != len(parent.paramTypes) || len(child.paramStates) != len(child.paramTypes) || len(parent.paramStates) != len(parent.paramTypes) {
 		return false
 	}
 	for i := range child.paramTypes {
-		if kotlinTypeIdentity(child.paramTypes[i], child.pkg, imports) != kotlinTypeIdentity(parent.paramTypes[i], parent.pkg, nil) || kotlinTypeIdentity(child.paramTypes[i], child.pkg, imports) == "" {
+		if child.paramStates[i] != "known" || parent.paramStates[i] != "known" || kotlinTypeIdentity(child.paramTypes[i], child.pkg, imports[child.file], syms) != kotlinTypeIdentity(parent.paramTypes[i], parent.pkg, imports[parent.file], syms) || kotlinTypeIdentity(child.paramTypes[i], child.pkg, imports[child.file], syms) == "" {
 			return false
 		}
 	}
-	return kotlinTypeIdentity(child.resultType, child.pkg, imports) != "" && kotlinTypeIdentity(child.resultType, child.pkg, imports) == kotlinTypeIdentity(parent.resultType, parent.pkg, nil)
+	return kotlinTypeIdentity(child.resultType, child.pkg, imports[child.file], syms) != "" && kotlinTypeIdentity(child.resultType, child.pkg, imports[child.file], syms) == kotlinTypeIdentity(parent.resultType, parent.pkg, imports[parent.file], syms)
 }
 
-func kotlinTypeIdentity(syntax, pkg string, imports []kotlinScopeImport) string {
+func kotlinTypeIdentity(syntax, pkg string, imports []kotlinScopeImport, syms []kotlinScopeSymbol) string {
 	t := strings.TrimSpace(strings.ReplaceAll(syntax, " ", ""))
 	if t == "" || strings.ContainsAny(t, "<>?()[]") {
 		return ""
 	}
 	for _, i := range imports {
 		if !i.wildcard && i.local == t {
-			return i.source
+			var match string
+			count := 0
+			for _, s := range syms {
+				if s.qname == i.source && kotlinTypeEligible(s) {
+					match, count = s.qname, count+1
+				}
+			}
+			if count == 1 {
+				return match
+			}
+			return ""
 		}
 	}
 	if strings.Contains(t, ".") {
-		return t
+		count := 0
+		for _, s := range syms {
+			if s.qname == t && kotlinTypeEligible(s) {
+				count++
+			}
+		}
+		if count == 1 {
+			return t
+		}
+		return ""
 	}
 	if pkg == "" {
 		return t
 	}
-	return pkg + "." + t
+	qname := pkg + "." + t
+	count := 0
+	for _, s := range syms {
+		if s.qname == qname && kotlinTypeEligible(s) {
+			count++
+		}
+	}
+	if count == 1 {
+		return qname
+	}
+	return ""
 }
 
 func kotlinKotlinConstructible(s kotlinScopeSymbol, e kotlinScopeEdge) bool {
