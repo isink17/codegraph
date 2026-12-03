@@ -21,9 +21,13 @@ class Broken :
 		t.Fatal(err)
 	}
 	var got []graph.Edge
+	var overrides []graph.Edge
 	for _, edge := range p.Edges {
 		if edge.Kind == graph.KotlinTypeHierarchyEdgeKind {
 			got = append(got, edge)
+		}
+		if edge.Kind == graph.KotlinMethodOverrideEdgeKind {
+			overrides = append(overrides, edge)
 		}
 	}
 	if len(got) != 1 {
@@ -39,5 +43,8 @@ class Broken :
 		if edge.DstName == "Call" && edge.Col == 0 {
 			t.Fatalf("same-line hierarchy evidence = %#v, want source column", edge)
 		}
+	}
+	if len(overrides) != 1 || overrides[0].DstName != "execute" {
+		t.Fatalf("override edges = %#v", overrides)
 	}
 }

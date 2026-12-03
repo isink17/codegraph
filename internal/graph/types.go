@@ -229,6 +229,8 @@ type JVMTypeEvidence struct {
 // structure. It is never a call edge and must not be used as runtime dispatch.
 const KotlinTypeHierarchyEdgeKind = "type_hierarchy"
 
+const KotlinMethodOverrideEdgeKind = "method_override"
+
 type JVMCallableTypeEvidence struct {
 	Position    string
 	Syntax      string

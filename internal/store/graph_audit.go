@@ -46,6 +46,7 @@ const EdgeKindCalls = "calls"
 // EdgeKindTypeHierarchy is source-proven Kotlin inheritance/implementation
 // structure. It is not a call edge and is excluded from caller/callee answers.
 const EdgeKindTypeHierarchy = "type_hierarchy"
+const EdgeKindMethodOverride = "method_override"
 
 // EdgeKindReferences is a Terraform reference to a declaration (var.X,
 // local.X, module.M, data.T.N, T.N). It is not a call; only the HCL pass

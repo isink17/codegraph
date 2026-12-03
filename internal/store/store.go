@@ -6692,7 +6692,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	}
 	hierarchyIDs := make(map[int64]struct{})
 	for _, target := range targets {
-		if target.edgeKind == EdgeKindTypeHierarchy && target.srcLanguage == "kotlin" {
+		if (target.edgeKind == EdgeKindTypeHierarchy || target.edgeKind == EdgeKindMethodOverride) && target.srcLanguage == "kotlin" {
 			hierarchyIDs[target.edgeID] = struct{}{}
 		}
 	}
@@ -6744,7 +6744,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	for _, target := range targets {
 		// Kotlin hierarchy edges are resolved only by the evidence-scoped pass;
 		// generic name binding must never rewrite them into call edges.
-		if target.edgeKind == EdgeKindTypeHierarchy {
+		if target.edgeKind == EdgeKindTypeHierarchy || target.edgeKind == EdgeKindMethodOverride {
 			continue
 		}
 		if _, owned := swiftIDs[target.edgeID]; owned {

@@ -158,6 +158,7 @@ const (
 	ResolutionStrategyKotlinPackageScope    = "kotlin_package_scope"
 	ResolutionStrategyKotlinImportScope     = "kotlin_import_scope"
 	ResolutionStrategyKotlinTypeHierarchy   = "kotlin_type_hierarchy"
+	ResolutionStrategyKotlinMethodOverride  = "kotlin_method_override"
 	ResolutionStrategyTypeScriptModuleScope = "typescript_module_scope"
 
 	// ResolutionStrategyPythonImportScope: the call's leading name is bound by
@@ -316,6 +317,7 @@ var resolutionConfidenceByStrategy = map[string]string{
 	ResolutionStrategyKotlinPackageScope:     ResolutionConfidenceHigh,
 	ResolutionStrategyKotlinImportScope:      ResolutionConfidenceHigh,
 	ResolutionStrategyKotlinTypeHierarchy:    ResolutionConfidenceHigh,
+	ResolutionStrategyKotlinMethodOverride:   ResolutionConfidenceHigh,
 	ResolutionStrategyTypeScriptModuleScope:  ResolutionConfidenceHigh,
 
 	// Both Python strategies match the name in full against `symbols.name` in a
@@ -424,6 +426,7 @@ var incrementallyRedecidableStrategies = append(
 	ResolutionStrategyKotlinPackageScope,
 	ResolutionStrategyKotlinImportScope,
 	ResolutionStrategyKotlinTypeHierarchy,
+	ResolutionStrategyKotlinMethodOverride,
 	ResolutionStrategyPythonImportScope,
 	ResolutionStrategyPythonModuleScope,
 	ResolutionStrategyPythonLocalClassScope,

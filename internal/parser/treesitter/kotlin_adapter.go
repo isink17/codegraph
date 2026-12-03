@@ -967,6 +967,9 @@ func kotlinAddFunction(view kotlinDeclarationView, module, container string, con
 	if renamed {
 		pf.KotlinJVMNameEvidence = append(pf.KotlinJVMNameEvidence, graph.KotlinJVMNameEvidence{SymbolIndex: len(pf.Symbols) - 1, Known: knownRename, JVMName: jvmName})
 	}
+	if container != "" && container != module && kotlinHasToken(sig, "override") {
+		pf.Edges = append(pf.Edges, graph.Edge{DstName: name, Kind: graph.KotlinMethodOverrideEdgeKind, Evidence: "kotlin:source_override", Line: int(nameNode.StartPoint().Row) + 1, Col: int(nameNode.StartPoint().Column) + 1})
+	}
 }
 
 // kotlinDeclarationJVMName reads a function's own @JvmName from its structured

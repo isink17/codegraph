@@ -662,6 +662,28 @@ fun run(): Response = newCall().execute()`,
 	if !reflect.DeepEqual(hierarchy, wantHierarchy) {
 		t.Fatalf("hierarchy edges = %v, want %v", hierarchy, wantHierarchy)
 	}
+	rows.Close()
+	rows, err = r.raw(t).Query(`SELECT src.qualified_name, dst.qualified_name, e.edge_kind, e.resolution_strategy
+		FROM edges e JOIN symbols src ON src.id=e.src_symbol_id JOIN symbols dst ON dst.id=e.dst_symbol_id
+		WHERE e.repo_id=? AND e.edge_kind=? ORDER BY src.qualified_name`, r.repoID, "method_override")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var overrides []string
+	for rows.Next() {
+		var src, dst, kind, strategy string
+		if err := rows.Scan(&src, &dst, &kind, &strategy); err != nil {
+			t.Fatal(err)
+		}
+		if kind != "method_override" || strategy != "kotlin_method_override" {
+			t.Fatalf("invalid override %s->%s kind=%q strategy=%q", src, dst, kind, strategy)
+		}
+		overrides = append(overrides, src+"->"+dst)
+	}
+	if !reflect.DeepEqual(overrides, []string{"demo.OtherCall.execute->demo.Call.execute", "demo.RealCall.execute->demo.Call.execute"}) {
+		t.Fatalf("override edges = %v", overrides)
+	}
 	callers, err := r.store.FindCallers(r.ctx, r.repoID, "demo.Call", 0, 20, 0)
 	if err != nil {
 		t.Fatal(err)

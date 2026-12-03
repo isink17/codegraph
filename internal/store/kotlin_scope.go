@@ -161,6 +161,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		edge, dst      int64
 		strategy, kind string
 	}, 0)
+	hierarchy := map[int64]int64{}
 	for _, e := range edges {
 		var dst kotlinScopeSymbol
 		strategy := ""
@@ -178,7 +179,10 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			candidate := kotlinHierarchyType(e.name, typeEdge, syms, imports[e.file])
 			if candidate.id != 0 && (candidate.kind == "class" || candidate.kind == "interface") && (e.srcKind == "class" || e.srcKind == "interface") {
 				dst, strategy = candidate, ResolutionStrategyKotlinTypeHierarchy
+				hierarchy[e.src] = candidate.id
 			}
+		} else if e.kind == EdgeKindMethodOverride {
+			continue
 		} else if e.evidence == graph.KotlinUnprovenThisReceiverEvidence {
 			continue
 		} else if helper, ok := strings.CutPrefix(e.evidence, graph.KotlinOrdinaryLambdaReceiverEvidence); ok && (kotlinPackageExtension(helper, e.pkg, e.file, syms) || kotlinMemberReceiverLambda(helper, e, syms)) {
@@ -219,6 +223,44 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			}{e.id, dst.id, strategy, kind})
 		}
 	}
+	byID := make(map[int64]kotlinScopeSymbol, len(syms))
+	for _, s := range syms {
+		byID[s.id] = s
+	}
+	for _, e := range edges {
+		if e.kind != EdgeKindMethodOverride || e.evidence != "kotlin:source_override" {
+			continue
+		}
+		source, ok := byID[e.src]
+		if !ok || source.kind != "function" || source.signature == "" || source.syntaxState != "known" {
+			continue
+		}
+		ownerName := source.qname[:strings.LastIndex(source.qname, ".")]
+		var owner kotlinScopeSymbol
+		for _, s := range syms {
+			if s.qname == ownerName {
+				owner = s
+				break
+			}
+		}
+		parentID, ok := hierarchy[owner.id]
+		parent := byID[parentID]
+		if !ok || parent.id == 0 {
+			continue
+		}
+		var matches []kotlinScopeSymbol
+		for _, s := range syms {
+			if s.language == "kotlin" && s.kind == "function" && s.qname == parent.qname+"."+e.name && kotlinOverrideSignature(s.signature) == kotlinOverrideSignature(source.signature) && s.syntaxState == "known" {
+				matches = append(matches, s)
+			}
+		}
+		if len(matches) == 1 {
+			res = append(res, struct {
+				edge, dst      int64
+				strategy, kind string
+			}{e.id, matches[0].id, ResolutionStrategyKotlinMethodOverride, EdgeKindMethodOverride})
+		}
+	}
 	if len(res) == 0 {
 		return 0, nil
 	}
@@ -237,6 +279,14 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 	}
 	_, err := q.ExecContext(ctx, `UPDATE edges SET dst_symbol_id=(SELECT dst_symbol_id FROM tmp_kotlin_scope_resolution WHERE edge_id=edges.id),resolution_strategy=(SELECT strategy FROM tmp_kotlin_scope_resolution WHERE edge_id=edges.id),edge_kind=(SELECT edge_kind FROM tmp_kotlin_scope_resolution WHERE edge_id=edges.id),resolution_confidence='high' WHERE id IN (SELECT edge_id FROM tmp_kotlin_scope_resolution)`)
 	return len(res), err
+}
+
+func kotlinOverrideSignature(signature string) string {
+	signature = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(signature), "override "))
+	if i := strings.Index(signature, "="); i >= 0 {
+		signature = strings.TrimSpace(signature[:i])
+	}
+	return signature
 }
 
 func kotlinKotlinConstructible(s kotlinScopeSymbol, e kotlinScopeEdge) bool {
