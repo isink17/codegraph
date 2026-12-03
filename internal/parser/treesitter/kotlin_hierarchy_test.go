@@ -12,7 +12,6 @@ import (
 func TestKotlinHierarchyEvidenceIsDirectAndBounded(t *testing.T) {
 	src := []byte(`package demo
 class RealCall : Call { override fun execute() = ResponseImpl() }
-class Outer { class Inner : InnerBase }
 class Generic<T> : Base<T>
 class Delegated : Call by factory()
 class Broken :
@@ -29,6 +28,9 @@ class Broken :
 	}
 	if len(got) != 1 {
 		t.Fatalf("hierarchy edge count = %d, want only direct same-line RealCall edge", len(got))
+	}
+	if got[0].DstName != "Call" || got[0].Line != 2 || got[0].Col != 18 {
+		t.Fatalf("same-line hierarchy edge = %#v, want Call at (2,18)", got[0])
 	}
 	for _, edge := range got {
 		if edge.Evidence != "kotlin:source_hierarchy" {

@@ -166,6 +166,9 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		strategy := ""
 		kind := e.kind
 		if e.kind == EdgeKindTypeHierarchy {
+			if e.evidence != "kotlin:source_hierarchy" {
+				continue
+			}
 			typeEdge := e
 			if typeEdge.pkg == "" {
 				if i := strings.LastIndex(typeEdge.srcQualified, "."); i > 0 {

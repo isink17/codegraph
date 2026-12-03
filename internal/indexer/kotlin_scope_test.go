@@ -602,9 +602,7 @@ func TestCG142KotlinInterfaceDispatchObservation(t *testing.T) {
 		"Call.kt": `package demo
 interface Call { fun execute(): Response }
 interface Response
-class RealCall : Call {
- override fun execute(): Response = ResponseImpl()
-}
+class RealCall : Call { override fun execute(): Response = ResponseImpl() }
 class OtherCall : Call {
  override fun execute(): Response = ResponseImpl()
 }
@@ -669,6 +667,24 @@ fun run(): Response = newCall().execute()`,
 	}
 	if len(callers) != 0 {
 		t.Fatalf("structural hierarchy leaked into call callers: %#v", callers)
+	}
+	callID := int64(0)
+	if err := r.raw(t).QueryRow(`SELECT id FROM symbols WHERE repo_id=? AND qualified_name='demo.Call'`, r.repoID).Scan(&callID); err != nil {
+		t.Fatal(err)
+	}
+	runID := int64(0)
+	if err := r.raw(t).QueryRow(`SELECT id FROM symbols WHERE repo_id=? AND qualified_name='demo.run'`, r.repoID).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	neighbors, err := r.store.FindContextNeighbors(r.ctx, r.repoID, []store.ContextSeed{{SymbolID: callID}, {SymbolID: runID}}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(neighbors) != 2 || len(neighbors[0].Callers) != 0 || len(neighbors[0].Callees) != 0 {
+		t.Fatalf("hierarchy leaked into context neighbors: %#v", neighbors)
+	}
+	if len(neighbors[1].Callees) == 0 || neighbors[1].Callees[0].QualifiedName != "demo.newCall" {
+		t.Fatalf("ordinary call neighbor missing from context: %#v", neighbors[1].Callees)
 	}
 	r.assertFreshParity(t, "CG142 interface dispatch observation")
 }
