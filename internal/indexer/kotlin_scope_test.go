@@ -764,7 +764,7 @@ class Child : Parent { override fun run(x: Request): Result = Result() }`
 		if err != nil {
 			t.Fatal(err)
 		}
-		if (n == 1) != want {
+		if (want && n != 1) || (!want && n != 0) {
 			t.Fatalf("stage=%s override resolved=%v, want %v", stage, n == 1, want)
 		}
 	}

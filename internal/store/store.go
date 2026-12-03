@@ -6252,10 +6252,10 @@ func (s *Store) resolveEdgesForPaths(ctx context.Context, repoID int64, paths []
 		placeholders := strings.TrimRight(strings.Repeat("?,", len(chunk)), ",")
 		query := `SELECT id, dst_name, file_id, evidence, edge_kind FROM edges WHERE repo_id = ? AND dst_symbol_id IS NULL AND file_id IN (` + placeholders + `)`
 		args := make([]any, 0, len(chunk)+1)
+		args = append(args, repoID)
 		for _, id := range chunk {
 			args = append(args, id)
 		}
-		args = append(args, repoID)
 		rows, err := s.parserSemanticQueryer(ctx).QueryContext(ctx, query, args...)
 		if err != nil {
 			return err

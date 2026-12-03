@@ -18,6 +18,7 @@ type kotlinScopeSymbol struct {
 	paramOrdinals                                                      []int
 	resultType                                                         string
 	resultState                                                        string
+	resultSeen, invalidEvidence                                        bool
 	typeParams                                                         bool
 	static                                                             sql.NullInt64
 }
@@ -174,6 +175,10 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			for i := range syms {
 				if syms[i].id == id {
 					if pos == "parameter" {
+						if ordinal < 0 || ordinal > 1024 {
+							syms[i].invalidEvidence = true
+							continue
+						}
 						for len(syms[i].paramTypes) <= ordinal {
 							syms[i].paramTypes = append(syms[i].paramTypes, "")
 							syms[i].paramStates = append(syms[i].paramStates, "")
@@ -181,8 +186,12 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 						}
 						syms[i].paramTypes[ordinal], syms[i].paramStates[ordinal] = syntax, state
 					} else if pos == "result" {
+						if syms[i].resultSeen {
+							syms[i].invalidEvidence = true
+						}
 						syms[i].resultType = syntax
 						syms[i].resultState = state
+						syms[i].resultSeen = true
 						if ordinal != 0 {
 							syms[i].resultState = "incomplete"
 						}
@@ -334,8 +343,11 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		var owner kotlinScopeSymbol
 		for _, s := range syms {
 			if s.qname == ownerName {
+				if owner.id != 0 {
+					owner = kotlinScopeSymbol{}
+					break
+				}
 				owner = s
-				break
 			}
 		}
 		parentID, ok := hierarchy[owner.id]
@@ -382,7 +394,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, imports map[int64][]kotlinScopeImport, syms []kotlinScopeSymbol) bool {
 	if child.syntaxState != "known" || parent.syntaxState != "known" || child.visibility != parent.visibility ||
 		kotlinHasModifier(child.modifiers, "abstract") || kotlinHasModifier(child.modifiers, "open") ||
-		child.typeParams || parent.typeParams || child.container == child.pkg || parent.container == parent.pkg || child.resultState != "known" || parent.resultState != "known" || len(child.paramTypes) != len(parent.paramTypes) || len(child.paramStates) != len(child.paramTypes) || len(parent.paramStates) != len(parent.paramTypes) || !kotlinParameterOrdinalsComplete(child) || !kotlinParameterOrdinalsComplete(parent) {
+		child.typeParams || parent.typeParams || child.invalidEvidence || parent.invalidEvidence || child.container == child.pkg || parent.container == parent.pkg || child.resultState != "known" || parent.resultState != "known" || len(child.paramTypes) != len(parent.paramTypes) || len(child.paramStates) != len(child.paramTypes) || len(parent.paramStates) != len(parent.paramTypes) || !kotlinParameterOrdinalsComplete(child) || !kotlinParameterOrdinalsComplete(parent) {
 		return false
 	}
 	for i := range child.paramTypes {
@@ -410,20 +422,30 @@ func kotlinTypeIdentity(syntax, pkg string, imports []kotlinScopeImport, syms []
 	if t == "" || strings.ContainsAny(t, "<>?()[]") {
 		return ""
 	}
+	wildcard := false
+	var explicit []string
 	for _, i := range imports {
+		if i.wildcard {
+			wildcard = true
+			continue
+		}
 		if !i.wildcard && i.local == t {
-			var match string
-			count := 0
-			for _, s := range syms {
-				if s.qname == i.source && kotlinTypeEligible(s) {
-					match, count = s.qname, count+1
-				}
-			}
-			if count == 1 {
-				return match
-			}
+			explicit = append(explicit, i.source)
+		}
+	}
+	if len(explicit) > 0 {
+		if len(jvmUniqueSorted(explicit)) != 1 {
 			return ""
 		}
+		for _, s := range syms {
+			if s.qname == explicit[0] && kotlinTypeEligible(s) {
+				return explicit[0]
+			}
+		}
+		return ""
+	}
+	if wildcard {
+		return ""
 	}
 	if strings.Contains(t, ".") {
 		count := 0
@@ -438,10 +460,14 @@ func kotlinTypeIdentity(syntax, pkg string, imports []kotlinScopeImport, syms []
 		return ""
 	}
 	if pkg == "" {
+		count := 0
 		for _, s := range syms {
 			if s.qname == t && kotlinTypeEligible(s) {
-				return t
+				count++
 			}
+		}
+		if count == 1 {
+			return t
 		}
 		return ""
 	}
