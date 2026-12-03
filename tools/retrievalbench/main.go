@@ -231,7 +231,7 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	selected, err := selectQueries(ds, *only)
+	selected, err := selectQueries(ds, *only, *diagnostics)
 	if err != nil {
 		return err
 	}
@@ -280,16 +280,7 @@ func run(args []string, stdout io.Writer) error {
 				check.Observed.Commit, check.Observed.Tree, check.Observed.Files, check.Observed.Symbols,
 				check.Observed.References, check.Observed.Edges)
 		}
-		verifyQueries := selected
-		if *diagnostics {
-			verifyQueries = make([]Query, 0, len(selected))
-			for _, candidate := range selected {
-				if !candidate.HeldOut {
-					verifyQueries = append(verifyQueries, candidate)
-				}
-			}
-		}
-		if err := verifyLabelledFiles(ctx, opened, name, verifyQueries); err != nil {
+		if err := verifyLabelledFiles(ctx, opened, name, selected); err != nil {
 			opened.close()
 			return err
 		}
@@ -333,20 +324,26 @@ func run(args []string, stdout io.Writer) error {
 	return os.WriteFile(*out, enc, 0o644)
 }
 
-func selectQueries(ds *Dataset, only string) ([]Query, error) {
-	if strings.TrimSpace(only) == "" {
-		return ds.Queries, nil
-	}
+func selectQueries(ds *Dataset, only string, diagnostics bool) ([]Query, error) {
 	want := map[string]bool{}
-	for _, id := range strings.Split(only, ",") {
-		id = strings.TrimSpace(id)
-		if id != "" {
-			want[id] = true
+	if strings.TrimSpace(only) != "" {
+		for _, id := range strings.Split(only, ",") {
+			id = strings.TrimSpace(id)
+			if id != "" {
+				want[id] = true
+			}
 		}
 	}
 	var out []Query
 	for _, q := range ds.Queries {
-		if want[q.ID] {
+		selected := len(want) == 0 || want[q.ID]
+		if selected && diagnostics && q.HeldOut {
+			if len(want) > 0 {
+				return nil, fmt.Errorf("diagnostics cannot select held-out query %q; omit it or disable -diagnostics for authorized held-out evaluation", q.ID)
+			}
+			continue
+		}
+		if selected {
 			out = append(out, q)
 			delete(want, q.ID)
 		}

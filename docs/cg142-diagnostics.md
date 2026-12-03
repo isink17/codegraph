@@ -19,6 +19,11 @@ The report records the dataset digest, corpus identity checks, binary digest,
 and the complete run configuration. The frozen v2 dataset digest for CG-142
 is `9a29e53f10739e85653e562044f0da773dcd3f891e6d1501e052710b57977ff0`.
 
+Diagnostic mode selects tuning queries before corpus opening, label validation,
+search, context selection, evaluation, and aggregation. An explicit `-only`
+selection containing a held-out query is refused. Omit `-diagnostics` for a
+separately authorized held-out evaluation.
+
 Each non-held-out query diagnostic contains:
 
 - `candidate_recall_at_k`: historical recall over the first K search hits,
@@ -59,3 +64,9 @@ ablations require the pinned corpus root and are not represented by this
 instrumentation alone. Graph snapshots cannot distinguish ranking, max-files,
 symbol, or token-limit loss inside context selection; they only report the
 observed bounded graph traversal.
+
+Next experiment: compare baseline context selection with a diagnostic-only
+candidate set augmented by all eligible bounded graph candidates derived from
+ordinary search seeds, resolved edge evidence, confidence, direction, depth,
+and deterministic limits. Benchmark labels remain evaluator-only; graph-reached
+relevant files are not selected by label.

@@ -118,19 +118,37 @@ func TestSelectQueriesKeepsDatasetOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err := selectQueries(ds, "")
+	all, err := selectQueries(ds, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(all) != len(ds.Queries) {
 		t.Fatalf("selected %d of %d", len(all), len(ds.Queries))
 	}
-	picked, err := selectQueries(ds, ds.Queries[2].ID+" , "+ds.Queries[0].ID)
+	picked, err := selectQueries(ds, ds.Queries[2].ID+" , "+ds.Queries[0].ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if picked[0].ID != ds.Queries[0].ID || picked[1].ID != ds.Queries[2].ID {
 		t.Fatalf("selection must follow dataset order, got %s,%s", picked[0].ID, picked[1].ID)
+	}
+}
+
+func TestDiagnosticSelectionExcludesHeldOutBeforeExecution(t *testing.T) {
+	ds := &Dataset{Queries: []Query{
+		{ID: "tuning", Corpus: "c"},
+		{ID: "held", Corpus: "c", HeldOut: true},
+	}}
+	selected, err := selectQueries(ds, "", true)
+	if err != nil || len(selected) != 1 || selected[0].ID != "tuning" {
+		t.Fatalf("diagnostic selection = %#v, err %v", selected, err)
+	}
+	if _, err := selectQueries(ds, "held", true); err == nil || !strings.Contains(err.Error(), "cannot select held-out query") {
+		t.Fatalf("held-out diagnostic request err = %v", err)
+	}
+	ordinary, err := selectQueries(ds, "", false)
+	if err != nil || len(ordinary) != 2 {
+		t.Fatalf("ordinary selection = %#v, err %v", ordinary, err)
 	}
 }
 
