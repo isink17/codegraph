@@ -334,11 +334,12 @@ func selectQueries(ds *Dataset, only string, diagnostics bool) ([]Query, error) 
 			}
 		}
 	}
+	explicitSelection := len(want) > 0
 	var out []Query
 	for _, q := range ds.Queries {
-		selected := len(want) == 0 || want[q.ID]
+		selected := !explicitSelection || want[q.ID]
 		if selected && diagnostics && q.HeldOut {
-			if len(want) > 0 {
+			if explicitSelection {
 				return nil, fmt.Errorf("diagnostics cannot select held-out query %q; omit it or disable -diagnostics for authorized held-out evaluation", q.ID)
 			}
 			continue
