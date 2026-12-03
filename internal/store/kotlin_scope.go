@@ -328,13 +328,20 @@ func kotlinType(name string, e kotlinScopeEdge, syms []kotlinScopeSymbol, import
 // Falling back to same-package candidates would silently bind a different
 // declaration.
 func kotlinHierarchyType(name string, e kotlinScopeEdge, syms []kotlinScopeSymbol, imports []kotlinScopeImport) kotlinScopeSymbol {
+	var explicit string
 	for _, imp := range imports {
 		if imp.wildcard || imp.local != name {
 			continue
 		}
+		if explicit != "" && explicit != imp.source {
+			return kotlinScopeSymbol{}
+		}
+		explicit = imp.source
+	}
+	if explicit != "" {
 		var matches []kotlinScopeSymbol
 		for _, s := range syms {
-			if s.qname == imp.source && kotlinTypeEligible(s) && kotlinVisible(s, e) {
+			if s.qname == explicit && kotlinTypeEligible(s) && kotlinVisible(s, e) {
 				matches = append(matches, s)
 			}
 		}
