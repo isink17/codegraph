@@ -15,6 +15,7 @@ type kotlinScopeSymbol struct {
 	constructorParams                                                  int
 	paramTypes                                                         []string
 	paramStates                                                        []string
+	paramOrdinals                                                      []int
 	resultType                                                         string
 	resultState                                                        string
 	typeParams                                                         bool
@@ -60,15 +61,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 	if len(edges) == 0 {
 		return 0, nil
 	}
-	// Structural Kotlin edges are re-decided as a unit: a provider/type edit can
-	// invalidate an already-resolved child edge without changing its name.
-	if _, err := q.ExecContext(ctx, `UPDATE edges SET dst_symbol_id=NULL,resolution_strategy='',resolution_confidence='' WHERE repo_id=? AND id IN (`+sqlitePlaceholders(len(edges))+`)`, append([]any{repoID}, func() []any {
-		out := make([]any, len(edges))
-		for i := range edges {
-			out[i] = edges[i].id
-		}
-		return out
-	}()...)...); err != nil {
+	if _, err := q.ExecContext(ctx, `DELETE FROM tmp_kotlin_scope_veto`); err != nil {
 		return 0, err
 	}
 	vetoRows := make([][]any, 0, len(edges))
@@ -76,6 +69,11 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		vetoRows = append(vetoRows, []any{e.id})
 	}
 	if err := sqliteBatchedValuesExec(ctx, q, `INSERT OR IGNORE INTO tmp_kotlin_scope_veto(edge_id) VALUES `, "(?)", nil, vetoRows); err != nil {
+		return 0, err
+	}
+	// Structural Kotlin edges are re-decided as a unit; use the bounded temp
+	// table above so large repositories never exceed SQLite's parameter budget.
+	if _, err := q.ExecContext(ctx, `UPDATE edges SET dst_symbol_id=NULL,resolution_strategy='',resolution_confidence='' WHERE repo_id=? AND id IN (SELECT edge_id FROM tmp_kotlin_scope_veto)`, repoID); err != nil {
 		return 0, err
 	}
 
@@ -176,11 +174,18 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 			for i := range syms {
 				if syms[i].id == id {
 					if pos == "parameter" {
-						syms[i].paramTypes = append(syms[i].paramTypes, syntax)
-						syms[i].paramStates = append(syms[i].paramStates, state)
+						for len(syms[i].paramTypes) <= ordinal {
+							syms[i].paramTypes = append(syms[i].paramTypes, "")
+							syms[i].paramStates = append(syms[i].paramStates, "")
+							syms[i].paramOrdinals = append(syms[i].paramOrdinals, len(syms[i].paramOrdinals))
+						}
+						syms[i].paramTypes[ordinal], syms[i].paramStates[ordinal] = syntax, state
 					} else if pos == "result" {
 						syms[i].resultType = syntax
 						syms[i].resultState = state
+						if ordinal != 0 {
+							syms[i].resultState = "incomplete"
+						}
 					}
 				}
 			}
@@ -298,12 +303,31 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 	for _, s := range syms {
 		byID[s.id] = s
 	}
+	overrideImports := map[int64][]kotlinScopeImport{}
+	allSymbolFiles := map[int64]struct{}{}
+	for _, s := range syms {
+		allSymbolFiles[s.file] = struct{}{}
+	}
+	if err := sqliteBatchedIDQuery(ctx, q, sortedIDs(allSymbolFiles),
+		`SELECT file_id,source_specifier,imported_name,local_name,wildcard FROM scope_import_evidence WHERE repo_id=? AND language='kotlin' AND file_id IN (`, []any{repoID}, func(scan func(...any) error) error {
+			var file int64
+			var i kotlinScopeImport
+			var wildcard int
+			if err := scan(&file, &i.source, &i.imported, &i.local, &wildcard); err != nil {
+				return err
+			}
+			i.wildcard = wildcard != 0
+			overrideImports[file] = append(overrideImports[file], i)
+			return nil
+		}); err != nil {
+		return 0, err
+	}
 	for _, e := range edges {
 		if e.kind != EdgeKindMethodOverride || e.evidence != "kotlin:source_override" {
 			continue
 		}
 		source, ok := byID[e.src]
-		if !ok || source.kind != "function" || source.signature == "" || source.syntaxState != "known" || source.typeParams || source.container == source.pkg || source.resultState != "known" || len(source.paramTypes) != len(source.paramStates) {
+		if !ok || source.kind != "function" || source.signature == "" || source.syntaxState != "known" || source.typeParams || source.container == source.pkg || source.resultState != "known" || len(source.paramTypes) != len(source.paramStates) || !kotlinParameterOrdinalsComplete(source) {
 			continue
 		}
 		ownerName := source.qname[:strings.LastIndex(source.qname, ".")]
@@ -324,7 +348,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 		}
 		var matches []kotlinScopeSymbol
 		for _, s := range syms {
-			if s.language == "kotlin" && s.kind == "function" && s.qname == parent.qname+"."+e.name && kotlinOverrideCompatible(source, s, imports, syms) {
+			if s.language == "kotlin" && s.kind == "function" && s.qname == parent.qname+"."+e.name && kotlinOverrideCompatible(source, s, overrideImports, syms) {
 				matches = append(matches, s)
 			}
 		}
@@ -358,7 +382,7 @@ func resolveKotlinScope(ctx context.Context, q javaQuery, repoID int64, only map
 func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, imports map[int64][]kotlinScopeImport, syms []kotlinScopeSymbol) bool {
 	if child.syntaxState != "known" || parent.syntaxState != "known" || child.visibility != parent.visibility ||
 		kotlinHasModifier(child.modifiers, "abstract") || kotlinHasModifier(child.modifiers, "open") ||
-		child.typeParams || parent.typeParams || child.container == child.pkg || parent.container == parent.pkg || child.resultState != "known" || parent.resultState != "known" || len(child.paramTypes) != len(parent.paramTypes) || len(child.paramStates) != len(child.paramTypes) || len(parent.paramStates) != len(parent.paramTypes) {
+		child.typeParams || parent.typeParams || child.container == child.pkg || parent.container == parent.pkg || child.resultState != "known" || parent.resultState != "known" || len(child.paramTypes) != len(parent.paramTypes) || len(child.paramStates) != len(child.paramTypes) || len(parent.paramStates) != len(parent.paramTypes) || !kotlinParameterOrdinalsComplete(child) || !kotlinParameterOrdinalsComplete(parent) {
 		return false
 	}
 	for i := range child.paramTypes {
@@ -367,6 +391,18 @@ func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, imports map[int64
 		}
 	}
 	return kotlinTypeIdentity(child.resultType, child.pkg, imports[child.file], syms) != "" && kotlinTypeIdentity(child.resultType, child.pkg, imports[child.file], syms) == kotlinTypeIdentity(parent.resultType, parent.pkg, imports[parent.file], syms)
+}
+
+func kotlinParameterOrdinalsComplete(s kotlinScopeSymbol) bool {
+	if len(s.paramOrdinals) != len(s.paramTypes) {
+		return false
+	}
+	for i, ordinal := range s.paramOrdinals {
+		if ordinal != i {
+			return false
+		}
+	}
+	return true
 }
 
 func kotlinTypeIdentity(syntax, pkg string, imports []kotlinScopeImport, syms []kotlinScopeSymbol) string {
@@ -402,7 +438,12 @@ func kotlinTypeIdentity(syntax, pkg string, imports []kotlinScopeImport, syms []
 		return ""
 	}
 	if pkg == "" {
-		return t
+		for _, s := range syms {
+			if s.qname == t && kotlinTypeEligible(s) {
+				return t
+			}
+		}
+		return ""
 	}
 	qname := pkg + "." + t
 	count := 0

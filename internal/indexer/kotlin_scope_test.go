@@ -800,14 +800,34 @@ interface Parent { fun run(x: Other): Result }`)
 	assertOverride(false)
 	r.assertFreshParity(t, "competing type identity")
 
-	// Unknown evidence and reversed slots are refused, never shortened into a match.
+	r.remove(t, "other/Request.kt")
+	r.update(t, "other/Request.kt")
+	assertOverride(true)
+	// Unknown evidence and non-contiguous slots are refused by an actual resolver run.
 	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET syntax_state='unknown' WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter' AND ordinal=0`, r.repoID, r.repoID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.raw(t).Exec(`UPDATE edges SET dst_symbol_id=NULL,resolution_confidence='unresolved',resolution_strategy='' WHERE repo_id=? AND edge_kind='method_override'`, r.repoID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.store.ResolveEdgesForPathsAndNames(r.ctx, r.repoID, []string{"impl/Child.kt"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertOverride(false)
+	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET syntax_state='known' WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter' AND ordinal=0`, r.repoID, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.ResolveEdgesForPathsAndNames(r.ctx, r.repoID, []string{"impl/Child.kt"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertOverride(true)
 	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET ordinal=99 WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter'`, r.repoID, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.raw(t).Exec(`UPDATE edges SET dst_symbol_id=NULL,resolution_confidence='unresolved',resolution_strategy='' WHERE repo_id=? AND edge_kind='method_override'`, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.ResolveEdgesForPathsAndNames(r.ctx, r.repoID, []string{"impl/Child.kt"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertOverride(false)
