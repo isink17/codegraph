@@ -850,7 +850,11 @@ func kotlinAddType(view kotlinDeclarationView, module, parent, kind string, cont
 		}
 	}
 	pf.JVMTypeEvidence = append(pf.JVMTypeEvidence, fact)
-	for _, spec := range findDescendants(node, "delegation_specifier") {
+	for i := 0; i < int(node.ChildCount()); i++ {
+		spec := node.Child(i)
+		if spec.Type() != "delegation_specifier" {
+			continue
+		}
 		typ := firstChild(spec, "user_type")
 		if typ == nil {
 			if invocation := firstChild(spec, "constructor_invocation"); invocation != nil {

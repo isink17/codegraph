@@ -6232,7 +6232,7 @@ func (s *Store) resolveEdgesForPaths(ctx context.Context, repoID int64, paths []
 		end := min(start+chunkSize, len(fileIDs))
 		chunk := fileIDs[start:end]
 		placeholders := strings.TrimRight(strings.Repeat("?,", len(chunk)), ",")
-		query := `SELECT id, dst_name, file_id, evidence, edge_kind FROM edges WHERE repo_id = ? AND dst_symbol_id IS NULL AND edge_kind <> 'type_hierarchy' AND file_id IN (` + placeholders + `)`
+		query := `SELECT id, dst_name, file_id, evidence, edge_kind FROM edges WHERE repo_id = ? AND dst_symbol_id IS NULL AND file_id IN (` + placeholders + `)`
 		args := make([]any, 0, len(chunk)+1)
 		args = append(args, repoID)
 		for _, id := range chunk {
@@ -6387,7 +6387,7 @@ func (s *Store) resolveEdgesForNamesWithStats(ctx context.Context, repoID int64,
 			SELECT e.id, e.dst_name, f.language, e.file_id, e.evidence, e.edge_kind
 			FROM edges e
 			JOIN files f ON f.id = e.file_id
-			WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.edge_kind <> 'type_hierarchy' AND e.dst_name IN (` + placeholders + `)` + rustExclusion
+			WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.dst_name IN (` + placeholders + `)` + rustExclusion
 		args := make([]any, 1+len(chunk))
 		args[0] = repoID
 		for i, name := range chunk {
@@ -6447,7 +6447,7 @@ func (s *Store) resolveEdgesForNamesWithStats(ctx context.Context, repoID int64,
 		SELECT e.id, e.dst_name, f.language, e.file_id, e.evidence, e.edge_kind
 		FROM edges e
 		JOIN files f ON f.id = e.file_id
-		WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.edge_kind <> 'type_hierarchy' AND e.dst_name != '' AND (instr(e.dst_name, '.') > 0 OR instr(e.dst_name, '::') > 0)`+rustExclusion, repoID)
+		WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.dst_name != '' AND (instr(e.dst_name, '.') > 0 OR instr(e.dst_name, '::') > 0)`+rustExclusion, repoID)
 	if err != nil {
 		return stats, err
 	}
@@ -6689,6 +6689,25 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	}
 	if len(targets) == 0 {
 		return outcome, nil
+	}
+	hierarchyIDs := make(map[int64]struct{})
+	for _, target := range targets {
+		if target.edgeKind == EdgeKindTypeHierarchy && target.srcLanguage == "kotlin" {
+			hierarchyIDs[target.edgeID] = struct{}{}
+		}
+	}
+	if len(hierarchyIDs) > 0 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return outcome, err
+		}
+		if _, err := resolveKotlinScope(ctx, tx, repoID, hierarchyIDs); err != nil {
+			_ = tx.Rollback()
+			return outcome, err
+		}
+		if err := tx.Commit(); err != nil {
+			return outcome, err
+		}
 	}
 	swiftIDs := make(map[int64]struct{})
 	for _, target := range targets {
