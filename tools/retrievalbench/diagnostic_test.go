@@ -21,6 +21,38 @@ func TestDiagnosticSeparatesIndexAndCandidateLoss(t *testing.T) {
 	if got.CandidateRecallAtK["100"] != 1.0/3.0 {
 		t.Fatalf("candidate recall@100 = %v", got.CandidateRecallAtK["100"])
 	}
+	if got.CandidateRecallAtUniqueFileK["1"] != 1.0/3.0 || got.CandidateRecallAtUniqueFileK["100"] != 1.0/3.0 {
+		t.Fatalf("unique-file recall = %#v", got.CandidateRecallAtUniqueFileK)
+	}
+	if got.RankingUpperBoundAt10 != 0.5 || got.RankingUpperBoundAt10AllRelevant != 1.0/3.0 {
+		t.Fatalf("ranking bounds = indexed %v, all %v", got.RankingUpperBoundAt10, got.RankingUpperBoundAt10AllRelevant)
+	}
+}
+
+func TestDiagnosticRecallUsesDistinctFilesBeforeUniqueFileK(t *testing.T) {
+	q := Query{Relevant: []Label{{File: "a.go"}, {File: "b.go"}}}
+	hits := []map[string]any{{"file": "a.go"}, {"file": "a.go"}, {"file": "b.go"}}
+	got := diagnostic(q, hits, map[string]bool{"a.go": true, "b.go": true})
+	if got.CandidateRecallAtK["1"] != 0.5 || got.CandidateRecallAtK["2"] != 0.5 || got.CandidateRecallAtK["5"] != 1 {
+		t.Fatalf("historical hit-window recall = %#v", got.CandidateRecallAtK)
+	}
+	if got.CandidateRecallAtUniqueFileK["1"] != 0.5 || got.CandidateRecallAtUniqueFileK["2"] != 1 || got.CandidateRecallAtUniqueFileK["5"] != 1 {
+		t.Fatalf("unique-file recall = %#v", got.CandidateRecallAtUniqueFileK)
+	}
+}
+
+func TestDiagnosticRecallKBoundariesAndDenominators(t *testing.T) {
+	q := Query{Relevant: []Label{{File: "a.go"}, {File: "missing.go"}}}
+	got := diagnostic(q, []map[string]any{{"file": "a.go"}}, map[string]bool{"a.go": true})
+	if got.CandidateRecallAtUniqueFileK["1"] != 0.5 || got.CandidateRecallAtUniqueFileK["100"] != 0.5 {
+		t.Fatalf("boundary recall = %#v", got.CandidateRecallAtUniqueFileK)
+	}
+	if got.RankingUpperBoundAt10AllRelevant != 0.5 {
+		t.Fatalf("all-relevant bound = %v", got.RankingUpperBoundAt10AllRelevant)
+	}
+	if got.RankingUpperBoundAt10 != 1 {
+		t.Fatalf("indexed conditional bound = %v", got.RankingUpperBoundAt10)
+	}
 }
 
 func TestDiagnosticsAreOptInAndExcludeHeldOut(t *testing.T) {

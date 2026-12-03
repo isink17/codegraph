@@ -14,19 +14,23 @@ import (
 // from the frozen labels, indexed-file inventory, and the unchanged search
 // response; it does not alter retrieval or inspect held-out results.
 type RetrievalDiagnostic struct {
-	LatencyMS             float64            `json:"diagnostic_latency_ms"`
-	QueryTokens           []string           `json:"query_tokens"`
-	QueryIdentifiers      []string           `json:"query_identifiers"`
-	IndexedFiles          int                `json:"indexed_files"`
-	RelevantIndexed       int                `json:"relevant_indexed"`
-	RelevantCandidate     int                `json:"relevant_candidate_files"`
-	CandidateRecallAtK    map[string]float64 `json:"candidate_recall_at_k"`
-	CandidateFiles        int                `json:"candidate_files"`
-	RankingUpperBoundAt10 float64            `json:"ranking_upper_bound_at_10"`
-	FullPoolRelevant      int                `json:"full_pool_relevant_files"`
-	FullPoolRecall        float64            `json:"full_pool_recall"`
-	MissingReasons        map[string]string  `json:"missing_reasons,omitempty"`
-	Graph                 GraphDiagnostic    `json:"graph"`
+	LatencyMS         float64  `json:"diagnostic_latency_ms"`
+	QueryTokens       []string `json:"query_tokens"`
+	QueryIdentifiers  []string `json:"query_identifiers"`
+	IndexedFiles      int      `json:"indexed_files"`
+	RelevantIndexed   int      `json:"relevant_indexed"`
+	RelevantCandidate int      `json:"relevant_candidate_files"`
+	// CandidateRecallAtK is the historical hit-window metric. Keep it for
+	// baseline comparison; it is not a unique-file top-K metric.
+	CandidateRecallAtK               map[string]float64 `json:"candidate_recall_at_k"`
+	CandidateRecallAtUniqueFileK     map[string]float64 `json:"candidate_recall_at_unique_file_k"`
+	CandidateFiles                   int                `json:"candidate_files"`
+	RankingUpperBoundAt10            float64            `json:"ranking_upper_bound_at_10"`
+	RankingUpperBoundAt10AllRelevant float64            `json:"ranking_upper_bound_at_10_all_relevant"`
+	FullPoolRelevant                 int                `json:"full_pool_relevant_files"`
+	FullPoolRecall                   float64            `json:"full_pool_recall"`
+	MissingReasons                   map[string]string  `json:"missing_reasons,omitempty"`
+	Graph                            GraphDiagnostic    `json:"graph"`
 }
 
 type GraphDiagnostic struct {
@@ -51,7 +55,8 @@ func diagnostic(q Query, hits []map[string]any, indexed map[string]bool) Retriev
 		QueryTokens:      texttoken.SemanticWeightsString(q.QueryText),
 		QueryIdentifiers: identifiers(q.QueryText),
 		IndexedFiles:     len(indexed), CandidateRecallAtK: map[string]float64{},
-		MissingReasons: map[string]string{},
+		CandidateRecallAtUniqueFileK: map[string]float64{},
+		MissingReasons:               map[string]string{},
 	}
 	for _, l := range q.Relevant {
 		if indexed[l.File] {
@@ -82,7 +87,8 @@ func diagnostic(q Query, hits []map[string]any, indexed map[string]bool) Retriev
 		}
 		d.RelevantCandidate++
 	}
-	for _, k := range []int{1, 5, 10, 20, 30, 50, 100} {
+	for _, k := range []int{1, 2, 5, 10, 20, 30, 50, 100} {
+		// Preserve the historical metric: K search hits, then unique files.
 		got := 0
 		files := map[string]bool{}
 		for _, h := range hits[:min(k, len(hits))] {
@@ -98,9 +104,35 @@ func diagnostic(q Query, hits []map[string]any, indexed map[string]bool) Retriev
 		if len(q.Relevant) > 0 {
 			d.CandidateRecallAtK[strconv.Itoa(k)] = float64(got) / float64(len(q.Relevant))
 		}
+		// Correct top-K unique-file recall: rank unique files before slicing.
+		uniqueFiles := make([]string, 0, len(seen))
+		uniqueSeen := map[string]bool{}
+		for _, h := range hits {
+			f, ok := h["file"].(string)
+			if ok && f != "" && !uniqueSeen[f] {
+				uniqueSeen[f] = true
+				uniqueFiles = append(uniqueFiles, f)
+			}
+		}
+		files = map[string]bool{}
+		for _, f := range uniqueFiles[:min(k, len(uniqueFiles))] {
+			files[f] = true
+		}
+		got = 0
+		for _, l := range q.Relevant {
+			if files[l.File] {
+				got++
+			}
+		}
+		if len(q.Relevant) > 0 {
+			d.CandidateRecallAtUniqueFileK[strconv.Itoa(k)] = float64(got) / float64(len(q.Relevant))
+		}
 	}
 	if d.RelevantIndexed > 0 {
 		d.RankingUpperBoundAt10 = float64(min(d.RelevantCandidate, 10)) / float64(d.RelevantIndexed)
+	}
+	if len(q.Relevant) > 0 {
+		d.RankingUpperBoundAt10AllRelevant = float64(min(d.RelevantCandidate, 10)) / float64(len(q.Relevant))
 	}
 	return d
 }

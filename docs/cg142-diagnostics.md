@@ -21,7 +21,15 @@ is `9a29e53f10739e85653e562044f0da773dcd3f891e6d1501e052710b57977ff0`.
 
 Each non-held-out query diagnostic contains:
 
-- unique-file candidate recall at K=1,5,10,20,30,50,100;
+- `candidate_recall_at_k`: historical recall over the first K search hits,
+  deduplicated by file after the hit window; retained for baseline comparison
+  at K=1,2,5,10,20,30,50,100;
+- `candidate_recall_at_unique_file_k`: corrected recall over the first K unique
+  candidate files;
+- `ranking_upper_bound_at_10`: conditional-on-indexed ranking bound, retained
+  for historical comparison;
+- `ranking_upper_bound_at_10_all_relevant`: comparable all-label bound using
+  the same denominator as candidate recall;
 - full indexed-pool recall, distinguishing absent-from-index from
   indexed-but-absent-from-search-candidates;
 - actual semantic-search seed identities and bounded `GraphSnapshot` results;
@@ -48,4 +56,6 @@ and is observational. It does not add candidates, change ranking, or promote
 unresolved provenance. Full-pool recall is an oracle upper bound over indexed
 files, not an achievable production result. Candidate-cap and query-decompose
 ablations require the pinned corpus root and are not represented by this
-instrumentation alone.
+instrumentation alone. Graph snapshots cannot distinguish ranking, max-files,
+symbol, or token-limit loss inside context selection; they only report the
+observed bounded graph traversal.
