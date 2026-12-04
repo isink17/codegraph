@@ -254,61 +254,6 @@ jobs:
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
           }
 
-  # Temporary issue591 evidence only. Remove after native root cause is fixed.
-  cfml-linux-sanitizer:
-    needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - compiler: gcc
-            cc: gcc
-            cflags: ''
-          - compiler: clang
-            cc: clang
-            cflags: ''
-          - compiler: gcc-o0
-            cc: gcc
-            cflags: '-O0'
-          - compiler: gcc-o2
-            cc: gcc
-            cflags: '-O2'
-          - compiler: gcc-o2-no-strict-aliasing
-            cc: gcc
-            cflags: '-O2 -fno-strict-aliasing'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Run focused CFML AddressSanitizer probes
-        shell: bash
-        run: |
-          set +e
-          {
-            echo "compiler=${{ matrix.compiler }}"
-            echo "cc=${{ matrix.cc }}"
-            echo "cflags=${{ matrix.cflags }}"
-            go version
-            ${{ matrix.cc }} --version | head -n 1
-            go env GOOS GOARCH CGO_ENABLED CC CGO_CFLAGS CGO_LDFLAGS
-            CGO_ENABLED=1 CC=${{ matrix.cc }} CGO_CFLAGS='${{ matrix.cflags }}' go test -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
-            echo "parser_native_status=$?"
-            exit 0
-          } 2>&1 | tee cfml-linux-asan.log
-      - name: Upload sanitizer evidence
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: cfml-linux-compiler-matrix-${{ matrix.compiler }}
-          path: cfml-linux-asan.log
-          retention-days: 14
-
   # One stable result for branch rules. Fails on any failed or cancelled job,
   # and when classification failed; docs-only skips are accepted explicitly.
   ci:
