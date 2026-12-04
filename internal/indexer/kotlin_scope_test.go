@@ -841,6 +841,8 @@ func TestCG142KotlinOverrideCallableShapeRefusesUnsupportedPersistedForms(t *tes
 		{"ordinary compatible", "fun run(x: Request): Result", "override fun run(x: Request): Result = Result()", 1},
 		{"suspend parent ordinary child", "suspend fun run(x: Request): Result", "override fun run(x: Request): Result = Result()", 0},
 		{"vararg parent ordinary child", "fun run(vararg x: Request): Result", "override fun run(x: Request): Result = Result()", 0},
+		{"matching suspend shape", "suspend fun run(x: Request): Result", "override suspend fun run(x: Request): Result = Result()", 0},
+		{"matching vararg shape", "fun run(vararg x: Request): Result", "override fun run(vararg x: Request): Result = Result()", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newLifecycleRepo(t, tree{

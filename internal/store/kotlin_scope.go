@@ -414,8 +414,8 @@ func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, imports map[int64
 	}
 	// JVM callable shape is part of override identity. Unsupported suspend and
 	// vararg shapes must not bind through equal source type identities.
-	if strings.Contains(child.signature, "suspend ") != strings.Contains(parent.signature, "suspend ") ||
-		strings.Contains(child.signature, "vararg ") != strings.Contains(parent.signature, "vararg ") {
+	if strings.Contains(child.signature, "suspend ") || strings.Contains(parent.signature, "suspend ") ||
+		strings.Contains(child.signature, "vararg ") || strings.Contains(parent.signature, "vararg ") {
 		return false
 	}
 	for i := range child.paramTypes {
