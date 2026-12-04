@@ -261,6 +261,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cc: gcc
+            cflags: ''
+          - compiler: clang
+            cc: clang
+            cflags: ''
+          - compiler: gcc-o0
+            cc: gcc
+            cflags: '-O0'
+          - compiler: gcc-o2
+            cc: gcc
+            cflags: '-O2'
+          - compiler: gcc-o2-no-strict-aliasing
+            cc: gcc
+            cflags: '-O2 -fno-strict-aliasing'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -272,28 +291,21 @@ jobs:
         run: |
           set +e
           {
+            echo "compiler=${{ matrix.compiler }}"
+            echo "cc=${{ matrix.cc }}"
+            echo "cflags=${{ matrix.cflags }}"
             go version
-            clang --version | head -n 1
-            go env GOOS GOARCH CGO_ENABLED CC
-            ASAN_OPTIONS=detect_leaks=0 CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
-            parser_status=$?
-            CGO_ENABLED=1 CC=clang go test -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
-            parser_native_status=$?
-            ASAN_OPTIONS=detect_leaks=0 CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLImportLifecycleAndFreshParity$' ./internal/indexer
-            indexer_status=$?
-            CGO_ENABLED=1 CC=clang go test -count=1 -run '^TestCFMLImportLifecycleAndFreshParity$' ./internal/indexer
-            indexer_native_status=$?
-            echo "parser_status=$parser_status"
-            echo "parser_native_status=$parser_native_status"
-            echo "indexer_status=$indexer_status"
-            echo "indexer_native_status=$indexer_native_status"
+            ${{ matrix.cc }} --version | head -n 1
+            go env GOOS GOARCH CGO_ENABLED CC CGO_CFLAGS CGO_LDFLAGS
+            CGO_ENABLED=1 CC=${{ matrix.cc }} CGO_CFLAGS='${{ matrix.cflags }}' go test -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
+            echo "parser_native_status=$?"
             exit 0
           } 2>&1 | tee cfml-linux-asan.log
       - name: Upload sanitizer evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: cfml-linux-asan
+          name: cfml-linux-compiler-matrix-${{ matrix.compiler }}
           path: cfml-linux-asan.log
           retention-days: 14
 
