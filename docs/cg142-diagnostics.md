@@ -65,8 +65,43 @@ instrumentation alone. Graph snapshots cannot distinguish ranking, max-files,
 symbol, or token-limit loss inside context selection; they only report the
 observed bounded graph traversal.
 
-Next experiment: compare baseline context selection with a diagnostic-only
-candidate set augmented by all eligible bounded graph candidates derived from
-ordinary search seeds, resolved edge evidence, confidence, direction, depth,
-and deterministic limits. Benchmark labels remain evaluator-only; graph-reached
-relevant files are not selected by label.
+Future research hypothesis: if candidate-generation work resumes, inspect
+bounded, label-blind upstream vocabulary/tokenization losses before considering
+any graph-assisted expansion. This is not an active implementation task.
+
+## Final M4 closeout
+
+M4 structural retrieval is an evidence-backed `NO_GO`. The rejected experiment
+remains recoverable locally as commit `c56a169084e47e1898258516ff43ce0ee2d9621e`
+on `feat/m4-structural-retrieval`; it is not part of the retained product
+candidate. Canonical M1-M3 remains
+`a15bf070db846505414cb308cf9c1ecceeac4948`.
+
+The frozen tuning-only evaluation used dataset SHA256
+`9a29e53f10739e85653e562044f0da773dcd3f891e6d1501e052710b57977ff0`, with 10
+tuning queries and 0 held-out queries. Baseline/A2 context recall@10 was
+`0.6783333`, precision@10 `0.1952381`, MRR `0.925`, and 61 returned files.
+Structural B had identical quality, 681 versus 679 symbols, 59,673 versus
+59,585 estimated tokens, and context p50/p95 `104.03/105.38 ms` versus
+`81.24/82.39 ms`. These are macro-averaged quality metrics; the separate
+counts of 35 indexed relevant files, 19 reached by candidate generation, 17
+indexed-but-absent candidates, and 18 relevant files at context@10 are pooled
+file counts, not another recall denominator.
+
+Structural reachability was not the measured loss: Cobra and Click had zero
+eligible structural edges from semantic seeds. OkHttp had four seed matches
+collapsing to three peers in one already-selected `RealCall.kt` file, adding no
+relevant file. This does not prove an exclusive root cause for all missing
+files; it only rules out this bounded expansion as a demonstrated remedy.
+
+The OkHttp current index has 38,956 edges versus the historical census 38,260.
+The observed difference reconciles arithmetically as
+`696 = 528 method_override + 168 type_hierarchy`; historical per-kind identity
+is unavailable, so this is not claimed as historical provenance. Strict corpus
+validation and the frozen dataset remain unchanged. Experimental census
+validation is not retained on this clean product branch.
+
+M1-M3 retained value is the authenticated, conservative graph: structural
+relationships and static receiver evidence remain available for correctness
+queries, while unresolved or runtime-only dispatch stays unresolved. Further
+CG142 tuning is future research, not a current product milestone.
