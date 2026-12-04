@@ -4,8 +4,8 @@
 # whole-package run takes longer than a practical go test timeout.
 #
 # Usage: scripts/store-race/run.sh [chunk...]   (no args: every chunk)
-# Env: OUT (log dir, default a new temp dir), CHUNK (tests per chunk, 40),
-#      TIMEOUT (per chunk, 30m).
+# Env: OUT (log dir, default a new temp dir), RESUME=1 (reuse verified OUT),
+#      CHUNK (tests per chunk, 40), TIMEOUT (per chunk, 30m).
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -15,15 +15,44 @@ TIMEOUT=${TIMEOUT:-30m}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 BIN=$OUT/store.race.test
+IDENTITY=$OUT/identity.txt
 
-(cd "$ROOT" && go test -race -c -o "$BIN" ./internal/store) || exit 1
+if [[ ${RESUME:-0} != 1 && -n "$(find "$OUT" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+	echo "refusing to overwrite existing evidence directory: $OUT" >&2
+	exit 1
+fi
+
 cd "$ROOT/internal/store" || exit 1
-"$BIN" -test.list '.*' | grep -E '^(Test|Fuzz|Example)' >"$OUT/tests.txt" || exit 1
-rm -f "$OUT"/chunk.* "$OUT/summary.tsv"
-split -l "$CHUNK" -a 3 -d "$OUT/tests.txt" "$OUT/chunk."
+if [[ ${RESUME:-0} == 1 ]]; then
+	[[ -s "$BIN" && -s "$IDENTITY" && -s "$OUT/tests.txt" ]] || {
+		echo "incomplete evidence directory: $OUT" >&2
+		exit 1
+	}
+	cmp -s <(printf 'root=%s\nhead=%s\ntree=%s\n' "$ROOT" "$(git -C "$ROOT" rev-parse HEAD)" "$(git -C "$ROOT" rev-parse HEAD^{tree})") <(sed -n '1,3p' "$IDENTITY") || {
+		echo "source identity differs; use a new evidence directory: $OUT" >&2
+		exit 1
+	}
+	[[ "$(shasum -a 256 "$BIN" | awk '{print $1}')" == "$(sed -n 's/^binary_sha256=//p' "$IDENTITY")" ]] || {
+		echo "race binary identity differs; use a new evidence directory: $OUT" >&2
+		exit 1
+	}
+	grep -q " chunk=$CHUNK " "$OUT/plan.txt" || {
+		echo "chunk size differs; use a new evidence directory: $OUT" >&2
+		exit 1
+	}
+else
+	(cd "$ROOT" && go test -race -c -o "$BIN" ./internal/store) || exit 1
+	"$BIN" -test.list '.*' | grep -E '^(Test|Fuzz|Example)' >"$OUT/tests.txt" || exit 1
+	printf 'root=%s\nhead=%s\ntree=%s\nbinary_sha256=%s\n' \
+		"$ROOT" "$(git -C "$ROOT" rev-parse HEAD)" "$(git -C "$ROOT" rev-parse HEAD^{tree})" \
+		"$(shasum -a 256 "$BIN" | awk '{print $1}')" >"$IDENTITY"
+	split -l "$CHUNK" -a 3 -d "$OUT/tests.txt" "$OUT/chunk."
+fi
 chunks=("$OUT"/chunk.[0-9][0-9][0-9])
-total=$(wc -l <"$OUT/tests.txt")
-echo "tests=$total chunks=${#chunks[@]} chunk=$CHUNK timeout=$TIMEOUT" | tee "$OUT/plan.txt"
+total=$(wc -l <"$OUT/tests.txt" | tr -d ' ')
+if [[ ${RESUME:-0} != 1 ]]; then
+	echo "tests=$total chunks=${#chunks[@]} chunk=$CHUNK timeout=$TIMEOUT" | tee "$OUT/plan.txt"
+fi
 
 if [[ $# -gt 0 ]]; then
 	selected=()
@@ -43,7 +72,12 @@ fi
 status=0
 for c in "${selected[@]}"; do
 	name=$(basename "$c")
-	want=$(wc -l <"$c")
+	if [[ -e "$OUT/$name.log" ]]; then
+		echo "refusing to overwrite existing chunk evidence: $OUT/$name.log" >&2
+		status=1
+		continue
+	fi
+	want=$(wc -l <"$c" | tr -d ' ')
 	pattern="^($(paste -sd'|' "$c"))\$"
 	start=$(date +%s)
 	"$BIN" -test.run "$pattern" -test.count=1 -test.timeout "$TIMEOUT" -test.v >"$OUT/$name.log" 2>&1
@@ -52,7 +86,7 @@ for c in "${selected[@]}"; do
 	pass=$(grep -c '^--- PASS: ' "$OUT/$name.log")
 	fail=$(grep -c '^--- FAIL: ' "$OUT/$name.log")
 	skip=$(grep -c '^--- SKIP: ' "$OUT/$name.log")
-	races=$(grep -c '^WARNING: DATA RACE' "$OUT/$name.log")
+	races=$(grep -c '^WARNING: DATA RACE' "$OUT/$name.log" || true)
 	ok=yes
 	[[ $rc -ne 0 || $((pass + fail + skip)) -ne $want ]] && ok=no
 	[[ $ok == no ]] && status=1
