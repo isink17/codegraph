@@ -5584,7 +5584,7 @@ func (s *Store) ResolveEdgesForPathsAndNames(ctx context.Context, repoID int64, 
 		if err != nil {
 			return ResolveEdgesForNamesStats{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE edges SET dst_symbol_id=NULL,resolution_strategy='',resolution_confidence='' WHERE repo_id=? AND edge_kind IN ('type_hierarchy','method_override')`, repoID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE edges SET dst_symbol_id=NULL,resolution_strategy='',resolution_confidence='' WHERE repo_id=? AND (edge_kind IN ('type_hierarchy','method_override') OR resolution_strategy='kotlin_static_receiver')`, repoID); err != nil {
 			_ = tx.Rollback()
 			return ResolveEdgesForNamesStats{}, err
 		}
