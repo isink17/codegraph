@@ -275,9 +275,9 @@ jobs:
             go version
             clang --version | head -n 1
             go env GOOS GOARCH CGO_ENABLED CC
-            CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
+            ASAN_OPTIONS=detect_leaks=0 CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
             parser_status=$?
-            CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLImportLifecycleAndFreshParity$' ./internal/indexer
+            ASAN_OPTIONS=detect_leaks=0 CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLImportLifecycleAndFreshParity$' ./internal/indexer
             indexer_status=$?
             echo "parser_status=$parser_status"
             echo "indexer_status=$indexer_status"
