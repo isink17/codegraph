@@ -832,3 +832,29 @@ interface Parent { fun run(x: Other): Result }`)
 	}
 	assertOverride(false)
 }
+
+func TestCG142KotlinOverrideCallableShapeRefusesUnsupportedPersistedForms(t *testing.T) {
+	for _, tc := range []struct {
+		name, parentMethod, childMethod string
+		want                            int
+	}{
+		{"ordinary compatible", "fun run(x: Request): Result", "override fun run(x: Request): Result = Result()", 1},
+		{"suspend parent ordinary child", "suspend fun run(x: Request): Result", "override fun run(x: Request): Result = Result()", 0},
+		{"vararg parent ordinary child", "fun run(vararg x: Request): Result", "override fun run(x: Request): Result = Result()", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLifecycleRepo(t, tree{
+				"api/Parent.kt": "package api\nclass Request\nclass Result\ninterface Parent { " + tc.parentMethod + " }",
+				"impl/Child.kt": "package impl\nimport api.Parent\nimport api.Request\nimport api.Result\nclass Child : Parent { " + tc.childMethod + " }",
+			})
+			var got int
+			if err := r.raw(t).QueryRow(`SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id=e.src_symbol_id JOIN symbols d ON d.id=e.dst_symbol_id WHERE e.repo_id=? AND s.qualified_name='impl.Child.run' AND e.edge_kind='method_override' AND e.resolution_confidence='high'`, r.repoID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("high-confidence method_override count=%d, want %d", got, tc.want)
+			}
+			r.assertFreshParity(t, tc.name)
+		})
+	}
+}

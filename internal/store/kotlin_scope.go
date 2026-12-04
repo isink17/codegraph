@@ -412,6 +412,12 @@ func kotlinOverrideCompatible(child, parent kotlinScopeSymbol, imports map[int64
 		child.typeParams || parent.typeParams || child.invalidEvidence || parent.invalidEvidence || child.container == child.pkg || parent.container == parent.pkg || child.resultState != "known" || parent.resultState != "known" || len(child.paramTypes) != len(parent.paramTypes) || len(child.paramStates) != len(child.paramTypes) || len(parent.paramStates) != len(parent.paramTypes) || !kotlinParameterOrdinalsComplete(child) || !kotlinParameterOrdinalsComplete(parent) {
 		return false
 	}
+	// JVM callable shape is part of override identity. Unsupported suspend and
+	// vararg shapes must not bind through equal source type identities.
+	if strings.Contains(child.signature, "suspend ") != strings.Contains(parent.signature, "suspend ") ||
+		strings.Contains(child.signature, "vararg ") != strings.Contains(parent.signature, "vararg ") {
+		return false
+	}
 	for i := range child.paramTypes {
 		if child.paramStates[i] != "known" || parent.paramStates[i] != "known" || kotlinTypeIdentity(child.paramTypes[i], child.pkg, imports[child.file], syms) != kotlinTypeIdentity(parent.paramTypes[i], parent.pkg, imports[parent.file], syms) || kotlinTypeIdentity(child.paramTypes[i], child.pkg, imports[child.file], syms) == "" {
 			return false
