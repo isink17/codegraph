@@ -157,7 +157,18 @@ extern "C" {
 
 // Private
 
+#if defined(__GNUC__) || defined(__clang__)
+// Array(T) is accessed through this erased view by the helpers below. Mark the
+// view as aliasable: GCC's default strict-aliasing otherwise turns the
+// Array(Tag) scanner storage cast into undefined behavior.
+typedef struct __attribute__((__may_alias__)) {
+  void *contents;
+  uint32_t size;
+  uint32_t capacity;
+} Array;
+#else
 typedef Array(void) Array;
+#endif
 
 /// This is not what you're looking for, see `array_delete`.
 static inline void _array__delete(Array *self) {
