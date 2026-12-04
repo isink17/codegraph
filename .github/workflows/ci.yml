@@ -277,10 +277,16 @@ jobs:
             go env GOOS GOARCH CGO_ENABLED CC
             ASAN_OPTIONS=detect_leaks=0 CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
             parser_status=$?
+            CGO_ENABLED=1 CC=clang go test -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
+            parser_native_status=$?
             ASAN_OPTIONS=detect_leaks=0 CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLImportLifecycleAndFreshParity$' ./internal/indexer
             indexer_status=$?
+            CGO_ENABLED=1 CC=clang go test -count=1 -run '^TestCFMLImportLifecycleAndFreshParity$' ./internal/indexer
+            indexer_native_status=$?
             echo "parser_status=$parser_status"
+            echo "parser_native_status=$parser_native_status"
             echo "indexer_status=$indexer_status"
+            echo "indexer_native_status=$indexer_native_status"
             exit 0
           } 2>&1 | tee cfml-linux-asan.log
       - name: Upload sanitizer evidence
