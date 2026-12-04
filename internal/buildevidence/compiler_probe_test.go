@@ -439,7 +439,7 @@ func validProbeFixture(t *testing.T) (compilerProbeRecord, *probeInvocation, gra
 	jarHash := strings.Repeat("b", 64)
 	invocation := &probeInvocation{token: token, jarSHA256: jarHash, recordPath: filepath.Join(dir, "record.json"), project: ":app", compilation: "main", strategy: "default"}
 	model := gradleModel{Project: ":app", Compilation: "main", CompileTask: ":app:compileKotlin", KotlinPluginVersion: "2.3.20", TaskOutcome: "TASK_REPORTED_WORK"}
-	artifact := Artifact{InputFingerprint: strings.Repeat("c", 64)}
+	artifact := Artifact{InputFingerprint: strings.Repeat("c", 64), Repository: Repository{Identity: "sha256:" + strings.Repeat("f", 64), BuildRoot: "."}}
 	record := compilerProbeRecord{
 		Schema: CompilerProbeSchema, ProtocolVersion: CompilerProbeProtocol, Status: "CALLBACK_OBSERVED",
 		InvocationToken: token, ProbeVersion: "2.0.0", ProbeJARSHA256: jarHash,

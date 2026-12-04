@@ -59,6 +59,8 @@ type CompilerProbe struct {
 	GradleProcessID            int64  `json:"gradle_process_id,omitempty"`
 	ProcessRelationship        string `json:"process_relationship"`
 	EvidenceFingerprint        string `json:"evidence_fingerprint"`
+	RepositoryIdentity         string `json:"repository_identity"`
+	BuildRoot                  string `json:"build_root"`
 }
 
 type compilerProbeRecord struct {
@@ -217,7 +219,7 @@ func readCompilerProbe(invocation *probeInvocation, model gradleModel, artifact 
 		Schema: CompilerProbeSchema, Status: "UNKNOWN", ReasonCode: "CALLBACK_MISSING",
 		ProtocolVersion: CompilerProbeProtocol, InvocationToken: invocation.token,
 		Project: model.Project, Compilation: model.Compilation, Task: model.CompileTask,
-		EvidenceFingerprint: artifact.InputFingerprint, GradleProcessID: model.GradleProcessID,
+		EvidenceFingerprint: artifact.InputFingerprint, RepositoryIdentity: artifact.Repository.Identity, BuildRoot: artifact.Repository.BuildRoot, GradleProcessID: model.GradleProcessID,
 		RequestedExecutionStrategy: invocation.strategy, ProcessRelationship: "UNKNOWN",
 	}
 	if invocation.project != model.Project || invocation.compilation != model.Compilation {
@@ -364,8 +366,11 @@ func validOptionalProbeRuntime(value string) bool { return value == "" || validP
 func (p CompilerProbe) Marshal() ([]byte, error) {
 	if p.Schema != CompilerProbeSchema || (p.Status != "UNKNOWN" && p.Status != CompilerProbeStatus) ||
 		p.ProtocolVersion != CompilerProbeProtocol || !probeTokenPattern.MatchString(p.InvocationToken) ||
-		!probeHashPattern.MatchString(p.EvidenceFingerprint) || p.Project == "" || p.Compilation == "" || p.Task == "" {
+		!probeHashPattern.MatchString(p.EvidenceFingerprint) || p.RepositoryIdentity == "" || p.BuildRoot == "" || p.Project == "" || p.Compilation == "" || p.Task == "" {
 		return nil, errors.New("invalid compiler probe diagnostic artifact")
+	}
+	if p.Status == CompilerProbeStatus && !p.CallbackExecuted {
+		return nil, errors.New("correlated compiler probe requires callback execution")
 	}
 	if p.Status == CompilerProbeStatus && p.ProcessRelationship != "SAME_PROCESS" && p.ProcessRelationship != "SEPARATE_PROCESS" && p.ProcessRelationship != "UNKNOWN" {
 		return nil, errors.New("invalid compiler probe process relationship")

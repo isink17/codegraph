@@ -104,6 +104,7 @@ func TestConfidenceMappingCoversEveryStrategy(t *testing.T) {
 		ResolutionStrategyJavaReceiverScope,
 		ResolutionStrategyKotlinPackageScope,
 		ResolutionStrategyKotlinImportScope,
+		ResolutionStrategyKotlinTypeHierarchy,
 		ResolutionStrategyTypeScriptModuleScope,
 		ResolutionStrategyPythonImportScope,
 		ResolutionStrategyPythonModuleScope,

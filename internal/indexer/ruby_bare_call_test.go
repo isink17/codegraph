@@ -61,6 +61,36 @@ func (a rubyV6BareAdapter) Parse(ctx context.Context, path string, content []byt
 	return pf, nil
 }
 
+// rubyV7NestedBindingAdapter models the actual v7 defect: a local declared in
+// nested `inner` incorrectly withheld outer's same-named call.
+type rubyV7NestedBindingAdapter struct{ *tsparser.RubyAdapter }
+
+func (rubyV7NestedBindingAdapter) Profile() parser.Profile {
+	return parser.Profile{ID: "treesitter:ruby:v7", EmitsCallEdges: true}
+}
+
+func (a rubyV7NestedBindingAdapter) Parse(ctx context.Context, path string, content []byte) (graph.ParsedFile, error) {
+	p, err := a.RubyAdapter.Parse(ctx, path, content)
+	if err != nil {
+		return p, err
+	}
+	var edges []graph.Edge
+	for _, e := range p.Edges {
+		if e.DstName != "helper" {
+			edges = append(edges, e)
+		}
+	}
+	p.Edges = edges
+	var refs []graph.Reference
+	for _, r := range p.References {
+		if r.Name != "helper" {
+			refs = append(refs, r)
+		}
+	}
+	p.References = refs
+	return p, nil
+}
+
 func rubyBareCallGraph(t *testing.T, s *profileStore, repo int64) string {
 	t.Helper()
 	rows, err := s.raw(t).QueryContext(context.Background(), `
@@ -135,8 +165,54 @@ func TestRubyBareCallIncrementalMatchesFresh(t *testing.T) {
 	}
 }
 
-// The profile bump alone must reparse an unchanged Ruby file and add the edge.
-func TestRubyBareCallProfileBumpReparsesUnchangedFile(t *testing.T) {
+func TestRubyNestedScopeBareCallsIncrementalMatchFresh(t *testing.T) {
+	ctx := context.Background()
+	const source = `class Widget
+  def helper; end
+  def outer
+    def inner(helper)
+      helper = 1
+    end
+    helper
+  end
+end
+`
+	root := t.TempDir()
+	path := filepath.Join(root, "widget.rb")
+	writeProfileFile(t, path, source)
+	s := newProfileStore(t)
+	ix := New(s.Store, parser.NewRegistry(tsparser.NewRuby()), nil)
+	if _, err := ix.Index(ctx, Options{RepoRoot: root}); err != nil {
+		t.Fatal(err)
+	}
+	for _, edit := range []string{
+		strings.Replace(source, "    helper\n", "    helper = 2\n    helper\n", 1),
+		source,
+	} {
+		writeProfileFile(t, path, edit)
+		if _, err := ix.Update(ctx, Options{RepoRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		fresh := newProfileStore(t)
+		if _, err := New(fresh.Store, parser.NewRegistry(tsparser.NewRuby()), nil).Index(ctx, Options{RepoRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		got := rubyBareCallGraph(t, s, repoID(t, s, root))
+		want := rubyBareCallGraph(t, fresh, repoID(t, fresh, root))
+		if got != want {
+			t.Fatalf("incremental graph:\n%s\nfresh graph:\n%s", got, want)
+		}
+		if strings.Contains(edit, "helper = 2") && strings.Contains(got, "Widget.outer|helper|") {
+			t.Fatalf("outer local edit retained helper edge:\n%s", got)
+		}
+		if !strings.Contains(edit, "helper = 2") && !strings.Contains(got, "Widget.outer|helper|Widget.helper|ruby_implicit_self") {
+			t.Fatalf("outer helper call missing:\n%s", got)
+		}
+	}
+}
+
+// The original v6 profile upgrade remains covered for unchanged files.
+func TestRubyBareCallProfileV6ToV8ReparsesUnchangedFile(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	writeProfileFile(t, filepath.Join(root, "widget.rb"), rubyBareCallRepoSource)
@@ -166,5 +242,42 @@ func TestRubyBareCallProfileBumpReparsesUnchangedFile(t *testing.T) {
 	}
 	if again.FilesChanged != 0 || len(again.ParserProfileLanguages) != 0 {
 		t.Fatalf("second update reparsed: changed=%d languages=%v", again.FilesChanged, again.ParserProfileLanguages)
+	}
+}
+
+func TestRubyBareCallProfileV7ToV8ReparsesNestedBindingDefect(t *testing.T) {
+	ctx := context.Background()
+	const source = `class Widget
+  def helper; end
+  def outer
+    def inner(helper)
+      helper = 1
+    end
+    helper
+  end
+end
+`
+	root := t.TempDir()
+	path := filepath.Join(root, "widget.rb")
+	writeProfileFile(t, path, source)
+	s := newProfileStore(t)
+	if _, err := New(s.Store, parser.NewRegistry(rubyV7NestedBindingAdapter{tsparser.NewRuby()}), nil).Index(ctx, Options{RepoRoot: root}); err != nil {
+		t.Fatal(err)
+	}
+	repo := repoID(t, s, root)
+	if got := rubyBareCallGraph(t, s, repo); got != "" {
+		t.Fatalf("v7 defect stand-in unexpectedly holds outer edge: %s", got)
+	}
+	upgraded := New(s.Store, parser.NewRegistry(tsparser.NewRuby()), nil)
+	summary, err := upgraded.Update(ctx, Options{RepoRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.FilesChanged != 1 || strings.Join(summary.ParserProfileLanguages, ",") != "ruby" {
+		t.Fatalf("update changed=%d languages=%v; v7-to-v8 upgrade must reparse unchanged Ruby file", summary.FilesChanged, summary.ParserProfileLanguages)
+	}
+	want := "Widget.outer|helper|Widget.helper|ruby_implicit_self"
+	if got := rubyBareCallGraph(t, s, repo); got != want {
+		t.Fatalf("call graph after v7-to-v8 upgrade:\n%s\nwant:\n%s", got, want)
 	}
 }

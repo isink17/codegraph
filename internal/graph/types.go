@@ -225,6 +225,10 @@ type JVMTypeEvidence struct {
 	Params                []JVMCallableTypeEvidence
 }
 
+// KotlinTypeHierarchyEdgeKind is source-proven inheritance/implementation
+// structure. It is never a call edge and must not be used as runtime dispatch.
+const KotlinTypeHierarchyEdgeKind = "type_hierarchy"
+
 type JVMCallableTypeEvidence struct {
 	Position    string
 	Syntax      string

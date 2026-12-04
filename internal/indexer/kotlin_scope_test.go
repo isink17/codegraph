@@ -5,6 +5,7 @@ package indexer
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -594,4 +595,131 @@ fun create() { PublicTarget(); FilePrivateTarget(); SameFilePrivateTarget() }`,
 		}
 	}
 	r.assertFreshParity(t, "Kotlin class visibility")
+}
+
+func TestCG142KotlinInterfaceDispatchObservation(t *testing.T) {
+	r := newLifecycleRepo(t, tree{
+		"Call.kt": `package demo
+interface Call { fun execute(): Response }
+interface Response
+class RealCall : Call { override fun execute(): Response = ResponseImpl() }
+class OtherCall : Call {
+ override fun execute(): Response = ResponseImpl()
+}
+
+class ResponseImpl : Response
+open class Base
+class Derived : Base()`,
+		"Factory.kt": `package demo
+fun newCall(): Call = RealCall()
+fun run(): Response = newCall().execute()`,
+	})
+	projection := strings.Join(r.projection(t), "\n")
+	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall" => Factory.kt:demo.newCall(function)`) {
+		t.Fatalf("run lost statically provable newCall edge: %s", projection)
+	}
+	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) {
+		t.Fatalf("interface dispatch became an unauthenticated edge: %s", projection)
+	}
+	rows, err := r.raw(t).Query(`SELECT f.path, s.qualified_name FROM symbols s JOIN files f ON f.id=s.file_id WHERE s.repo_id=? AND s.qualified_name IN ('demo.Call.execute','demo.RealCall.execute','demo.OtherCall.execute')`, r.repoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]bool{}
+	for rows.Next() {
+		var path, qualified string
+		if err := rows.Scan(&path, &qualified); err != nil {
+			t.Fatal(err)
+		}
+		got[qualified] = true
+	}
+	for _, qualified := range []string{"demo.Call.execute", "demo.RealCall.execute", "demo.OtherCall.execute"} {
+		if !got[qualified] {
+			t.Fatalf("missing persisted symbol %s", qualified)
+		}
+	}
+	rows.Close()
+	rows, err = r.raw(t).Query(`SELECT src.qualified_name, COALESCE(dst.qualified_name,''), e.edge_kind, e.resolution_confidence
+		FROM edges e JOIN symbols src ON src.id=e.src_symbol_id LEFT JOIN symbols dst ON dst.id=e.dst_symbol_id
+		WHERE e.repo_id=? AND e.edge_kind=? ORDER BY src.qualified_name, dst.qualified_name`, r.repoID, "type_hierarchy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var hierarchy []string
+	for rows.Next() {
+		var src, dst, kind, confidence string
+		if err := rows.Scan(&src, &dst, &kind, &confidence); err != nil {
+			t.Fatal(err)
+		}
+		if confidence != "high" || kind != "type_hierarchy" {
+			t.Fatalf("invalid hierarchy edge %s -> %s: kind=%q confidence=%q", src, dst, kind, confidence)
+		}
+		hierarchy = append(hierarchy, src+"->"+dst)
+	}
+	wantHierarchy := []string{"demo.Derived->demo.Base", "demo.OtherCall->demo.Call", "demo.RealCall->demo.Call", "demo.ResponseImpl->demo.Response"}
+	if !reflect.DeepEqual(hierarchy, wantHierarchy) {
+		t.Fatalf("hierarchy edges = %v, want %v", hierarchy, wantHierarchy)
+	}
+	callers, err := r.store.FindCallers(r.ctx, r.repoID, "demo.Call", 0, 20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(callers) != 0 {
+		t.Fatalf("structural hierarchy leaked into call callers: %#v", callers)
+	}
+	callID := int64(0)
+	if err := r.raw(t).QueryRow(`SELECT id FROM symbols WHERE repo_id=? AND qualified_name='demo.Call'`, r.repoID).Scan(&callID); err != nil {
+		t.Fatal(err)
+	}
+	runID := int64(0)
+	if err := r.raw(t).QueryRow(`SELECT id FROM symbols WHERE repo_id=? AND qualified_name='demo.run'`, r.repoID).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	neighbors, err := r.store.FindContextNeighbors(r.ctx, r.repoID, []store.ContextSeed{{SymbolID: callID}, {SymbolID: runID}}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(neighbors) != 2 || len(neighbors[0].Callers) != 0 || len(neighbors[0].Callees) != 0 {
+		t.Fatalf("hierarchy leaked into context neighbors: %#v", neighbors)
+	}
+	if len(neighbors[1].Callees) == 0 || neighbors[1].Callees[0].QualifiedName != "demo.newCall" {
+		t.Fatalf("ordinary call neighbor missing from context: %#v", neighbors[1].Callees)
+	}
+	r.assertFreshParity(t, "CG142 interface dispatch observation")
+}
+
+func TestCG142KotlinHierarchyExplicitImportLifecycle(t *testing.T) {
+	r := newLifecycleRepo(t, tree{
+		"Call.kt":     "package demo\ninterface Call",
+		"Consumer.kt": "package demo\nimport external.Call\nclass RealCall : Call",
+	})
+	assertHierarchy := func(want string) {
+		var got string
+		err := r.raw(t).QueryRow(`SELECT COALESCE(dst.qualified_name,'') FROM edges e LEFT JOIN symbols src ON src.id=e.src_symbol_id LEFT JOIN symbols dst ON dst.id=e.dst_symbol_id WHERE e.repo_id=? AND src.qualified_name='demo.RealCall' AND e.edge_kind='type_hierarchy'`, r.repoID).Scan(&got)
+		if want == "" {
+			if err == nil && got != "" {
+				t.Fatalf("hierarchy unexpectedly resolved to %q", got)
+			}
+			return
+		}
+		if err != nil || got != want {
+			t.Fatalf("hierarchy target=%q err=%v want=%q", got, err, want)
+		}
+	}
+	assertHierarchy("")
+	r.write(t, "External.kt", "package external\ninterface Call")
+	r.update(t, "External.kt")
+	assertHierarchy("external.Call")
+	r.remove(t, "External.kt")
+	r.update(t, "External.kt")
+	assertHierarchy("")
+	r.write(t, "External.kt", "package external\ninterface Call")
+	r.update(t, "External.kt")
+	assertHierarchy("external.Call")
+	r.write(t, "Other.kt", "package external\ninterface Call")
+	r.update(t, "Other.kt")
+	assertHierarchy("")
+	r.assertFreshParity(t, "hierarchy explicit-import lifecycle")
 }

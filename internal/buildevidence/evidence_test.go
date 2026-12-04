@@ -45,6 +45,96 @@ func testProof() *Proof {
 	}
 }
 
+func completeSemanticArtifact() Artifact {
+	a := testArtifact()
+	a.Schema = Schema
+	a.Repository.Identity = "sha256:" + strings.Repeat("f", 64)
+	a.Repository.RootMarker = a.Repository.Identity
+	a.Compilation.GradleTask = ":app:compileKotlin"
+	a.Proof = testProof()
+	a.Proof.OutputRootsClean = true
+	complete := Dimension{State: Complete, Provenance: []string{"pinned fixture"}}
+	a.Proof.Dimensions = ProofDimensions{
+		GradleRuntimeJDK: complete, TaskExecution: complete, CompilerRuntime: complete,
+		SelectedToolchain: complete, ABIInputs: complete, OutputProvenance: complete,
+	}
+	return a
+}
+
+func completeClasspathSnapshot(t *testing.T, a Artifact) *ClasspathSnapshot {
+	t.Helper()
+	s := &ClasspathSnapshot{
+		Schema: ClasspathSnapshotSchema, Producer: Producer{Name: "codegraph-gradle-classpath-snapshot", Version: "1"},
+		RepositoryIdentity: a.Repository.Identity, BuildRoot: a.Repository.BuildRoot,
+		GradleProject: a.Compilation.GradleProject, KotlinCompilation: a.Compilation.KotlinCompilation,
+		CompileTask: a.Compilation.GradleTask, V2InputFingerprint: a.InputFingerprint,
+		ObservationSource: "KotlinCompile.libraries", ObservationState: Complete, EntryProvenanceState: Complete,
+		ObservationProvenance:    []string{"KotlinCompile.libraries FileCollection rendered through Gradle asPath in iteration order"},
+		DependencySelectionState: Unknown, CompilerConsumedState: Unknown, Entries: []ClasspathEntry{},
+	}
+	data, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeClasspathSnapshot(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &decoded
+}
+
+func completeSourceSnapshot(t *testing.T, a Artifact) *SourceSnapshot {
+	t.Helper()
+	s := &SourceSnapshot{
+		Schema: SourceSnapshotSchema, Producer: Producer{Name: "codegraph-gradle-source-snapshot", Version: "1"},
+		RepositoryIdentity: a.Repository.Identity, BuildRoot: a.Repository.BuildRoot,
+		GradleProject: a.Compilation.GradleProject, KotlinCompilation: a.Compilation.KotlinCompilation,
+		CompileTask: a.Compilation.GradleTask, V2InputFingerprint: a.InputFingerprint,
+		ObservationAPI: "org.jetbrains.kotlin.gradle.tasks.KotlinCompileTool.sources", CandidateAPI: "KotlinSourceSet.allKotlinSources",
+		GeneratedAPI: "KotlinSourceSet.generatedKotlin", ObservationPhase: "beforeExecute_and_afterExecute",
+		KotlinPluginVersion: SupportedSourceSnapshotKGP, TaskOutcome: "TASK_REPORTED_WORK", TaskInputsStable: true,
+		TaskMembershipState: Complete, RecordedBytesState: Complete, CandidateState: Complete, GeneratedSetState: Complete,
+		GeneratedOwnershipState: Unknown, ExclusionCoverageState: Incomplete, CompilerConsumedSourceState: Unknown,
+		SourceRoots: []string{}, GeneratedRoots: []string{}, FilterProvenance: []string{"test fixture"},
+		Entries: []SourceEntry{}, Candidates: []SourceCandidate{}, SelectedContentSHA256: strings.Repeat("d", 64), CandidateMembershipSHA256: strings.Repeat("e", 64),
+	}
+	data, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeSourceSnapshot(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &decoded
+}
+
+func refreshClasspathSnapshot(t *testing.T, s *ClasspathSnapshot) *ClasspathSnapshot {
+	t.Helper()
+	data, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeClasspathSnapshot(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &decoded
+}
+
+func refreshSourceSnapshot(t *testing.T, s *SourceSnapshot) *SourceSnapshot {
+	t.Helper()
+	data, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeSourceSnapshot(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &decoded
+}
+
 func TestArtifactRoundTripAndCurrentFingerprint(t *testing.T) {
 	a := testArtifact()
 	first, err := a.Marshal()
@@ -67,6 +157,92 @@ func TestArtifactRoundTripAndCurrentFingerprint(t *testing.T) {
 	}
 	if err := decoded.ValidateCurrent(strings.Repeat("b", 64)); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("stale fingerprint error = %v", err)
+	}
+}
+
+func TestSemanticResolutionBundleRequiresCorrelatedCompilerIdentity(t *testing.T) {
+	a := completeSemanticArtifact()
+	if err := ValidateSemanticResolutionBundle(a, nil, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "correlated compiler probe") {
+		t.Fatalf("missing compiler probe accepted: %v", err)
+	}
+	probe := &CompilerProbe{
+		Schema: CompilerProbeSchema, Status: CompilerProbeStatus, ProtocolVersion: CompilerProbeProtocol,
+		InvocationToken: strings.Repeat("a", 64), EvidenceFingerprint: strings.Repeat("b", 64),
+		RepositoryIdentity: a.Repository.Identity, BuildRoot: a.Repository.BuildRoot,
+		Project: ":app", Compilation: "main", Task: ":app:compileKotlin",
+		ProcessRelationship: "UNKNOWN", CallbackExecuted: true,
+	}
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "compiler probe is stale") {
+		t.Fatalf("stale compiler probe accepted: %v", err)
+	}
+	probe.EvidenceFingerprint = a.InputFingerprint
+	probe.Project = ":other"
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "compiler probe identity") {
+		t.Fatalf("mismatched compiler probe accepted: %v", err)
+	}
+	probe.Project = a.Compilation.GradleProject
+	probe.BuildRoot = "other-build"
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "compiler probe identity") {
+		t.Fatalf("contaminated compiler probe accepted: %v", err)
+	}
+	probe.BuildRoot = a.Repository.BuildRoot
+	probe.Schema = "codegraph.kotlin_compiler_probe/v1"
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "validate compiler probe") {
+		t.Fatalf("malformed compiler probe accepted: %v", err)
+	}
+	probe.Schema = CompilerProbeSchema
+	probe.CallbackExecuted = false
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "callback execution") {
+		t.Fatalf("non-executed compiler probe accepted: %v", err)
+	}
+	probe.CallbackExecuted = true
+	if err := ValidateSemanticResolutionBundle(a, probe, completeClasspathSnapshot(t, a), completeSourceSnapshot(t, a), a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "independently authenticated") {
+		t.Fatalf("diagnostic compiler probe promoted without independent provenance: %v", err)
+	}
+}
+
+func TestSemanticResolutionBundleChecksSnapshotsBeforeFinalCompilerRefusal(t *testing.T) {
+	a := completeSemanticArtifact()
+	probe := &CompilerProbe{
+		Schema: CompilerProbeSchema, Status: CompilerProbeStatus, ProtocolVersion: CompilerProbeProtocol,
+		InvocationToken: strings.Repeat("a", 64), EvidenceFingerprint: a.InputFingerprint,
+		RepositoryIdentity: a.Repository.Identity, BuildRoot: a.Repository.BuildRoot,
+		Project: ":app", Compilation: "main", Task: ":app:compileKotlin", ProcessRelationship: "UNKNOWN", CallbackExecuted: true,
+	}
+	a.Evidence.Dimensions.Dependency = Dimension{State: Complete, Provenance: []string{"fixture"}}
+	if err := ValidateSemanticResolutionBundle(a, probe, nil, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "classpath snapshot") {
+		t.Fatalf("missing classpath was not checked before compiler refusal: %v", err)
+	}
+	classpath := completeClasspathSnapshot(t, a)
+	classpath.V2InputFingerprint = strings.Repeat("b", 64)
+	classpath.SnapshotSHA256 = ""
+	classpath = refreshClasspathSnapshot(t, classpath)
+	if err := ValidateSemanticResolutionBundle(a, probe, classpath, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "classpath snapshot is stale") {
+		t.Fatalf("stale classpath was not rejected: %v", err)
+	}
+	classpath = completeClasspathSnapshot(t, a)
+	classpath.BuildRoot = "other-build"
+	classpath.SnapshotSHA256 = ""
+	classpath = refreshClasspathSnapshot(t, classpath)
+	if err := ValidateSemanticResolutionBundle(a, probe, classpath, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "classpath snapshot identity") {
+		t.Fatalf("mismatched classpath was not rejected: %v", err)
+	}
+	a.Evidence.Dimensions.Dependency = Dimension{State: Complete, Provenance: []string{"fixture"}}
+	classpath = completeClasspathSnapshot(t, a)
+	if err := ValidateSemanticResolutionBundle(a, probe, classpath, nil, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "source snapshot") {
+		t.Fatalf("missing source was not checked before compiler refusal: %v", err)
+	}
+	source := completeSourceSnapshot(t, a)
+	source.V2InputFingerprint = strings.Repeat("b", 64)
+	source.SnapshotSHA256 = ""
+	source = refreshSourceSnapshot(t, source)
+	if err := ValidateSemanticResolutionBundle(a, probe, classpath, source, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "source snapshot is stale") {
+		t.Fatalf("stale source was not rejected: %v", err)
+	}
+	source = completeSourceSnapshot(t, a)
+	source.Schema = "invalid"
+	if err := ValidateSemanticResolutionBundle(a, probe, classpath, source, a.InputFingerprint); err == nil || !strings.Contains(err.Error(), "validate source snapshot") {
+		t.Fatalf("malformed source was not rejected: %v", err)
 	}
 }
 

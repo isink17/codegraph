@@ -3031,6 +3031,9 @@ func insertParsedFileGraph(
 		edgeArgs := make([]any, 0, min(len(parsed.Edges), sqliteEdgeValuesBatchRows)*9)
 		for _, edge := range parsed.Edges {
 			attribution := srcChooser.attribute(edge.Line, edge.Col)
+			if edge.Kind == EdgeKindTypeHierarchy {
+				attribution = srcChooser.attributeType(edge.Line, edge.Col)
+			}
 			srcID := attribution.id
 			if srcID == 0 {
 				if stats != nil {
@@ -3726,7 +3729,8 @@ type srcSymbolChooser struct {
 	// spans holds every source-edge-owning symbol in the file, ordered by
 	// start line ascending and, within one start line, by end line
 	// descending. Choose relies on that order.
-	spans []funcSpan
+	spans     []funcSpan
+	typeSpans []funcSpan
 }
 
 // newSrcSymbolChooser indexes a file's body-owning symbols by position.
@@ -3747,14 +3751,17 @@ func newSrcSymbolChooser(symbolIDs []int64, symbols []graph.Symbol) srcSymbolCho
 	}
 	sorted := true
 	for i, sym := range symbols {
-		if !ownsSourceEdges(sym.Kind) {
-			continue
-		}
 		if i >= len(symbolIDs) {
 			break
 		}
 		id := symbolIDs[i]
 		if id == 0 {
+			continue
+		}
+		if !ownsSourceEdges(sym.Kind) {
+			if sym.Kind == "class" || sym.Kind == "interface" || sym.Kind == "object" || sym.Kind == "enum" {
+				out.typeSpans = append(out.typeSpans, funcSpan{start: sym.Range.StartLine, startCol: sym.Range.StartCol, end: sym.Range.EndLine, endCol: sym.Range.EndCol, id: id})
+			}
 			continue
 		}
 		span := funcSpan{start: sym.Range.StartLine, startCol: sym.Range.StartCol, end: sym.Range.EndLine, endCol: sym.Range.EndCol, id: id}
@@ -3770,7 +3777,13 @@ func newSrcSymbolChooser(symbolIDs []int64, symbols []graph.Symbol) srcSymbolCho
 	if !sorted {
 		slices.SortFunc(out.spans, compareSpans)
 	}
+	slices.SortFunc(out.typeSpans, compareSpans)
 	return out
+}
+
+func (c srcSymbolChooser) attributeType(line, col int) sourceAttribution {
+	t := srcSymbolChooser{spans: c.typeSpans}
+	return t.attribute(line, col)
 }
 
 // spanLess orders spans by start line ascending, then by end line descending,
@@ -6677,6 +6690,25 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	if len(targets) == 0 {
 		return outcome, nil
 	}
+	hierarchyIDs := make(map[int64]struct{})
+	for _, target := range targets {
+		if target.edgeKind == EdgeKindTypeHierarchy && target.srcLanguage == "kotlin" {
+			hierarchyIDs[target.edgeID] = struct{}{}
+		}
+	}
+	if len(hierarchyIDs) > 0 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return outcome, err
+		}
+		if _, err := resolveKotlinScope(ctx, tx, repoID, hierarchyIDs); err != nil {
+			_ = tx.Rollback()
+			return outcome, err
+		}
+		if err := tx.Commit(); err != nil {
+			return outcome, err
+		}
+	}
 	swiftIDs := make(map[int64]struct{})
 	for _, target := range targets {
 		if binderOwnsSwift(target) {
@@ -6710,6 +6742,11 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	}
 	filtered := targets[:0]
 	for _, target := range targets {
+		// Kotlin hierarchy edges are resolved only by the evidence-scoped pass;
+		// generic name binding must never rewrite them into call edges.
+		if target.edgeKind == EdgeKindTypeHierarchy {
+			continue
+		}
 		if _, owned := swiftIDs[target.edgeID]; owned {
 			continue
 		}
