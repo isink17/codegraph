@@ -5,7 +5,9 @@ package indexer
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -618,8 +620,8 @@ fun run(): Response = newCall().execute()`,
 	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall" => Factory.kt:demo.newCall(function)`) {
 		t.Fatalf("run lost statically provable newCall edge: %s", projection)
 	}
-	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) {
-		t.Fatalf("interface dispatch became an unauthenticated edge: %s", projection)
+	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.Call.execute(function)`) {
+		t.Fatalf("interface dispatch did not resolve to its declared target: %s", projection)
 	}
 	rows, err := r.raw(t).Query(`SELECT f.path, s.qualified_name FROM symbols s JOIN files f ON f.id=s.file_id WHERE s.repo_id=? AND s.qualified_name IN ('demo.Call.execute','demo.RealCall.execute','demo.OtherCall.execute')`, r.repoID)
 	if err != nil {
@@ -706,10 +708,237 @@ fun run(): Response = newCall().execute()`,
 	if len(neighbors) != 2 || len(neighbors[0].Callers) != 0 || len(neighbors[0].Callees) != 0 {
 		t.Fatalf("hierarchy leaked into context neighbors: %#v", neighbors)
 	}
-	if len(neighbors[1].Callees) == 0 || neighbors[1].Callees[0].QualifiedName != "demo.newCall" {
+	if !slices.ContainsFunc(neighbors[1].Callees, func(s graph.Symbol) bool { return s.QualifiedName == "demo.newCall" }) {
 		t.Fatalf("ordinary call neighbor missing from context: %#v", neighbors[1].Callees)
 	}
 	r.assertFreshParity(t, "CG142 interface dispatch observation")
+}
+
+func TestM3KotlinStaticReceiverResolvesDeclaredInterfaceMethod(t *testing.T) {
+	r := newLifecycleRepo(t, tree{
+		"Call.kt": `package demo
+interface Call { fun execute(): Response }
+interface Response
+class RealCall : Call { override fun execute(): Response = ResponseImpl() }
+class OtherCall : Call { override fun execute(): Response = ResponseImpl() }
+class ResponseImpl : Response`,
+		"Factory.kt": `package demo
+fun newCall(): Call = RealCall()
+fun run(): Response = newCall().execute()`})
+	projection := strings.Join(r.projection(t), "\n")
+	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.Call.execute(function)`) {
+		t.Fatalf("static receiver did not resolve to declared interface method: %s", projection)
+	}
+	if strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.RealCall.execute`) || strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.OtherCall.execute`) {
+		t.Fatalf("static receiver resolved to runtime implementation: %s", projection)
+	}
+	r.write(t, "Factory.kt", `package demo
+fun newCall(): Response = ResponseImpl()
+fun run(): Response = newCall().execute()`)
+	r.update(t, "Factory.kt")
+	if strings.Contains(strings.Join(r.projection(t), "\n"), `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.Call.execute`) {
+		t.Fatal("return-type mutation retained stale static receiver edge")
+	}
+	r.write(t, "Factory.kt", `package demo
+fun newCall(): Call = RealCall()
+fun run(): Response = newCall().execute()`)
+	r.update(t, "Factory.kt")
+	r.remove(t, "Call.kt")
+	r.update(t, "Call.kt")
+	if strings.Contains(strings.Join(r.projection(t), "\n"), `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.Call.execute`) {
+		t.Fatal("provider deletion retained static receiver edge")
+	}
+	r.write(t, "Call.kt", `package demo
+interface Call { fun execute(): Response }
+interface Response
+class RealCall : Call { override fun execute(): Response = ResponseImpl() }
+class OtherCall : Call { override fun execute(): Response = ResponseImpl() }
+class ResponseImpl : Response`)
+	r.update(t, "Call.kt")
+	if !strings.Contains(strings.Join(r.projection(t), "\n"), `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.Call.execute(function)`) {
+		t.Fatal("provider re-add did not immediately restore static receiver")
+	}
+	r.update(t)
+	r.assertFreshParity(t, "M3 static receiver")
+}
+
+func TestM3KotlinStaticReceiverRefusesUnprovenForms(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files tree
+	}{
+		{"ambiguous receiver type", tree{
+			"A.kt": `package demo
+interface Call { fun execute(): Response }
+interface Response`,
+			"B.kt": `package demo
+interface Call`,
+			"Factory.kt": `package demo
+fun newCall(): Call = TODO()
+fun run(): Response = newCall().execute()`}},
+		{"generic receiver factory", tree{
+			"Call.kt": `package demo
+interface Call { fun execute(): Response }
+interface Response
+fun <T> newCall(): T = TODO()`,
+			"Factory.kt": `package demo
+fun run(): Response = newCall<Call>().execute()`}},
+		{"extension target", tree{
+			"Call.kt": `package demo
+interface Call
+interface Response
+fun Call.execute(): Response = TODO()`,
+			"Factory.kt": `package demo
+fun newCall(): Call = TODO()
+fun run(): Response = newCall().execute()`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLifecycleRepo(t, tc.files)
+			projection := strings.Join(r.projection(t), "\n")
+			if !strings.Contains(projection, `Factory.kt:demo.run -calls->`) || !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) && !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall<Call>().execute" => :: [/]`) {
+				t.Fatalf("unproven receiver was not retained as unresolved: %s", projection)
+			}
+			r.assertFreshParity(t, tc.name)
+		})
+	}
+}
+
+func TestM3KotlinStaticReceiverUsesFactoryIdentityAndUniqueTargetEvidence(t *testing.T) {
+	newRepo := func(t *testing.T, call string) *lifecycleRepo {
+		t.Helper()
+		return newLifecycleRepo(t, tree{
+			"provider/Call.kt": `package provider
+			interface Call { ` + call + ` }`,
+			"demo/Call.kt": `package demo
+			interface Call { fun execute(): Call }`,
+			"Factory.kt": `package demo
+import provider.Call
+fun newCall(): Call = TODO()
+			fun run(): Call = newCall().execute()`,
+		})
+	}
+	assertUnresolved := func(t *testing.T, r *lifecycleRepo) {
+		t.Helper()
+		projection := strings.Join(r.projection(t), "\n")
+		if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) {
+			t.Fatalf("receiver was not unresolved: %s", projection)
+		}
+	}
+
+	t.Run("explicit provider deletion and re-addition", func(t *testing.T) {
+		r := newRepo(t, "fun execute(): Call")
+		want := `Factory.kt:demo.run -calls-> "newCall().execute" => provider/Call.kt:provider.Call.execute(function)`
+		if !strings.Contains(strings.Join(r.projection(t), "\n"), want) {
+			t.Fatalf("explicit provider did not win over same-package type: %s", strings.Join(r.projection(t), "\n"))
+		}
+		r.remove(t, "provider/Call.kt")
+		r.update(t, "provider/Call.kt")
+		assertUnresolved(t, r)
+		r.write(t, "provider/Call.kt", `package provider
+interface Call { fun execute(): Call }`)
+		r.update(t, "provider/Call.kt")
+		if !strings.Contains(strings.Join(r.projection(t), "\n"), want) {
+			t.Fatalf("explicit provider did not recover immediately: %s", strings.Join(r.projection(t), "\n"))
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		call string
+	}{
+		{"competing overloads", "fun execute(): Call\nfun execute(value: Call): Call"},
+		{"wrong target arity", "fun execute(value: Call): Call"},
+		{"unsupported vararg", "fun execute(vararg values: Call): Call"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assertUnresolved(t, newRepo(t, tc.call)) })
+	}
+}
+
+func TestM3KotlinStaticReceiverTypeCandidatesDoNotRepeatAcrossNameBatches(t *testing.T) {
+	var factory strings.Builder
+	factory.WriteString("package demo\nfun newCall(): Call = TODO()\nfun run(): Response = newCall().execute()\n")
+	for i := 0; i < 600; i++ {
+		fmt.Fprintf(&factory, "fun unrelated%d(): Response = TODO()\nfun use%d(): Response = unrelated%d()\n", i, i, i)
+	}
+	r := newLifecycleRepo(t, tree{
+		"Call.kt": `package demo
+interface Call { fun execute(): Response }
+interface Response`,
+		"Factory.kt": factory.String(),
+	})
+	want := `Factory.kt:demo.run -calls-> "newCall().execute" => Call.kt:demo.Call.execute(function)`
+	if !strings.Contains(strings.Join(r.projection(t), "\n"), want) {
+		t.Fatal("unique static receiver was lost across name batches")
+	}
+	r.assertFreshParity(t, "M3 type candidate batching")
+}
+
+func TestM3KotlinStaticReceiverRefusesCallerFactoryShadowing(t *testing.T) {
+	r := newLifecycleRepo(t, tree{
+		"Call.kt": `package demo
+interface Call { fun execute(): Response }
+interface Response
+fun newCall(): Call = TODO()`,
+		"Other.kt": `package other
+import demo.Call
+fun newCall(): Call = TODO()`,
+		"Factory.kt": `package demo
+import other.newCall
+fun run(): Response = newCall().execute()`,
+	})
+	projection := strings.Join(r.projection(t), "\n")
+	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) {
+		t.Fatalf("caller-scope factory shadow was resolved: %s", projection)
+	}
+}
+
+func TestM3KotlinStaticReceiverRefusesLocalCallableShadowing(t *testing.T) {
+	r := newLifecycleRepo(t, tree{
+		"Call.kt": `package demo
+interface Call { fun execute(): Response }
+interface OtherCall { fun execute(): Response }
+interface Response
+fun newCall(): Call = TODO()`,
+		"Factory.kt": `package demo
+fun run(): Response {
+    val newCall: () -> OtherCall = TODO()
+    return newCall().execute()
+}`,
+	})
+	projection := strings.Join(r.projection(t), "\n")
+	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) {
+		t.Fatalf("local callable shadow was resolved: %s", projection)
+	}
+	var outerID int64
+	if err := r.raw(t).QueryRow(`SELECT e.id FROM edges e JOIN files f ON f.id=e.file_id WHERE e.repo_id=? AND f.path='Factory.kt' AND e.dst_name='newCall().execute'`, r.repoID).Scan(&outerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.raw(t).Exec(`UPDATE edges SET dst_symbol_id=NULL,resolution_strategy='',resolution_confidence='' WHERE id=?`, outerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.ResolveEdgesForPathsAndNames(r.ctx, r.repoID, nil, []string{"newCall().execute"}); err != nil {
+		t.Fatal(err)
+	}
+	projection = strings.Join(r.projection(t), "\n")
+	if !strings.Contains(projection, `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) {
+		t.Fatalf("scoped outer-only resolution ignored persisted shadow evidence: %s", projection)
+	}
+	r.write(t, "Call.kt", `package demo
+interface Call { fun execute(value: Response): Response }
+interface OtherCall { fun execute(): Response }
+interface Response
+fun newCall(): Call = TODO()`)
+	r.update(t, "Call.kt")
+	if !strings.Contains(strings.Join(r.projection(t), "\n"), `Factory.kt:demo.run -calls-> "newCall().execute" => :: [/]`) {
+		t.Fatal("provider mutation changed shadow refusal")
+	}
+	r.write(t, "Call.kt", `package demo
+interface Call { fun execute(): Response }
+interface OtherCall { fun execute(): Response }
+interface Response
+fun newCall(): Call = TODO()`)
+	r.update(t, "Call.kt")
+	r.assertFreshParity(t, "local shadow provider lifecycle")
 }
 
 func TestCG142KotlinHierarchyExplicitImportLifecycle(t *testing.T) {
