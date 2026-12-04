@@ -254,6 +254,43 @@ jobs:
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
           }
 
+  # Temporary issue591 evidence only. Remove after native root cause is fixed.
+  cfml-linux-sanitizer:
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run focused CFML AddressSanitizer probes
+        shell: bash
+        run: |
+          set +e
+          {
+            go version
+            clang --version | head -n 1
+            go env GOOS GOARCH CGO_ENABLED CC
+            CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLAdapterExtractsMixedSyntaxEvidence$' ./internal/parser/treesitter
+            parser_status=$?
+            CGO_ENABLED=1 CC=clang go test -asan -count=1 -run '^TestCFMLImportLifecycleAndFreshParity$' ./internal/indexer
+            indexer_status=$?
+            echo "parser_status=$parser_status"
+            echo "indexer_status=$indexer_status"
+            exit 0
+          } 2>&1 | tee cfml-linux-asan.log
+      - name: Upload sanitizer evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfml-linux-asan
+          path: cfml-linux-asan.log
+          retention-days: 14
+
   # One stable result for branch rules. Fails on any failed or cancelled job,
   # and when classification failed; docs-only skips are accepted explicitly.
   ci:
