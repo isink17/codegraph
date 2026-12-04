@@ -105,27 +105,31 @@ jobs:
             & .\cfml-treesitter.test.exe `
               '-test.run=^TestCFMLAdapterExtractsMixedSyntaxEvidence$' `
               '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-treesitter.log
-            $parser_status = $LASTEXITCODE
-            if (-not (Select-String -Path cfml-treesitter.log -SimpleMatch '=== RUN TestCFMLAdapterExtractsMixedSyntaxEvidence' -Quiet)) { $parser_status = 125 }
+            $parser_process_exit = $LASTEXITCODE
+            $parser_marker_status = if (Select-String -Path cfml-treesitter.log -SimpleMatch '=== RUN TestCFMLAdapterExtractsMixedSyntaxEvidence' -Quiet) { 0 } else { 125 }
           } else {
-            $parser_status = $parser_build
+            $parser_process_exit = $parser_build
+            $parser_marker_status = 125
           }
           if ($indexer_build -eq 0) {
             & .\cfml-indexer.test.exe `
               '-test.run=^TestCFMLImportLifecycleAndFreshParity$' `
               '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-indexer.log
-            $indexer_status = $LASTEXITCODE
-            if (-not (Select-String -Path cfml-indexer.log -SimpleMatch '=== RUN TestCFMLImportLifecycleAndFreshParity' -Quiet)) { $indexer_status = 125 }
+            $indexer_process_exit = $LASTEXITCODE
+            $indexer_marker_status = if (Select-String -Path cfml-indexer.log -SimpleMatch '=== RUN TestCFMLImportLifecycleAndFreshParity' -Quiet) { 0 } else { 125 }
           } else {
-            $indexer_status = $indexer_build
+            $indexer_process_exit = $indexer_build
+            $indexer_marker_status = 125
           }
           @(
             "parser_build=$parser_build"
-            "parser_process_exit=$parser_status"
-            "parser_process_exit_hex=$(([uint32]$parser_status).ToString('X8'))"
+            "parser_process_exit=$parser_process_exit"
+            "parser_process_exit_hex=$(([uint32]$parser_process_exit).ToString('X8'))"
+            "parser_marker_status=$parser_marker_status"
             "indexer_build=$indexer_build"
-            "indexer_process_exit=$indexer_status"
-            "indexer_process_exit_hex=$(([uint32]$indexer_status).ToString('X8'))"
+            "indexer_process_exit=$indexer_process_exit"
+            "indexer_process_exit_hex=$(([uint32]$indexer_process_exit).ToString('X8'))"
+            "indexer_marker_status=$indexer_marker_status"
           ) | Tee-Object cfml-diagnostics.txt
           exit 0
 
