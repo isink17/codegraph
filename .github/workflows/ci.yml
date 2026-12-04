@@ -121,14 +121,16 @@ jobs:
             $indexer_process_exit = $indexer_build
             $indexer_marker_status = 125
           }
+          $parser_process_exit_unsigned = if ($parser_process_exit -lt 0) { $parser_process_exit + 4294967296 } else { $parser_process_exit }
+          $indexer_process_exit_unsigned = if ($indexer_process_exit -lt 0) { $indexer_process_exit + 4294967296 } else { $indexer_process_exit }
           @(
             "parser_build=$parser_build"
             "parser_process_exit=$parser_process_exit"
-            "parser_process_exit_hex=$(([uint32]$parser_process_exit).ToString('X8'))"
+            "parser_process_exit_hex=$('{0:X8}' -f $parser_process_exit_unsigned)"
             "parser_marker_status=$parser_marker_status"
             "indexer_build=$indexer_build"
             "indexer_process_exit=$indexer_process_exit"
-            "indexer_process_exit_hex=$(([uint32]$indexer_process_exit).ToString('X8'))"
+            "indexer_process_exit_hex=$('{0:X8}' -f $indexer_process_exit_unsigned)"
             "indexer_marker_status=$indexer_marker_status"
           ) | Tee-Object cfml-diagnostics.txt
           exit 0
