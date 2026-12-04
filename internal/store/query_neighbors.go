@@ -377,7 +377,7 @@ func (s *Store) findCallersResolved(ctx context.Context, repoID int64, symbol st
 			if err != nil {
 				return "", nil, err
 			}
-			return edgeIDBranch("src_symbol_id", "dst_symbol_id", set, "e.edge_kind <> 'type_hierarchy'"), append([]any{repoID}, setArgs...), nil
+			return edgeIDBranch("src_symbol_id", "dst_symbol_id", set, "e.edge_kind NOT IN ('type_hierarchy','method_override')"), append([]any{repoID}, setArgs...), nil
 		}
 		return hints.render(ctx, repoID, sets)
 	})
@@ -447,7 +447,8 @@ func (h unknownTargetHints) render(ctx context.Context, repoID int64, sets *neig
 		return "", nil, err
 	}
 	return `SELECT DISTINCT e.src_symbol_id FROM edges e
-				WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL
+			WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL
+				  AND e.edge_kind NOT IN ('type_hierarchy','method_override')
 				  AND e.dst_name IN ` + set, append([]any{repoID}, setArgs...), nil
 }
 
@@ -470,7 +471,7 @@ func (s *Store) unresolvedDstNamesExtending(ctx context.Context, repoID int64, q
 	rows, err := s.neighborQuery(ctx, `
 		SELECT DISTINCT e.dst_name
 		FROM edges e
-		WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.dst_name != ''
+		WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.edge_kind NOT IN ('type_hierarchy','method_override') AND e.dst_name != ''
 	`, repoID)
 	if err != nil {
 		return nil, err
@@ -525,6 +526,6 @@ func (s *Store) findCalleesRows(ctx context.Context, repoID int64, srcIDs []int6
 			return "", nil, err
 		}
 		args := append([]any{repoID}, setArgs...)
-		return edgeIDBranch("dst_symbol_id", "src_symbol_id", set, "e.dst_symbol_id IS NOT NULL AND e.edge_kind <> 'type_hierarchy'"), args, nil
+		return edgeIDBranch("dst_symbol_id", "src_symbol_id", set, "e.dst_symbol_id IS NOT NULL AND e.edge_kind NOT IN ('type_hierarchy','method_override')"), args, nil
 	})
 }

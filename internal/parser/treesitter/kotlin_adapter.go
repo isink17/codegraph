@@ -967,6 +967,23 @@ func kotlinAddFunction(view kotlinDeclarationView, module, container string, con
 	if renamed {
 		pf.KotlinJVMNameEvidence = append(pf.KotlinJVMNameEvidence, graph.KotlinJVMNameEvidence{SymbolIndex: len(pf.Symbols) - 1, Known: knownRename, JVMName: jvmName})
 	}
+	if container != "" && container != module && kotlinHasStructuredModifier(view.decl, content, "override") {
+		pf.Edges = append(pf.Edges, graph.Edge{DstName: name, Kind: graph.KotlinMethodOverrideEdgeKind, Evidence: "kotlin:source_override", Line: int(nameNode.StartPoint().Row) + 1, Col: int(nameNode.StartPoint().Column) + 1})
+	}
+}
+
+func kotlinHasStructuredModifier(node *sitter.Node, content []byte, want string) bool {
+	mods := firstChild(node, "modifiers")
+	if mods == nil {
+		return false
+	}
+	for i := range int(mods.NamedChildCount()) {
+		child := mods.NamedChild(i)
+		if child != nil && (child.Type() == want+"_modifier" || strings.TrimSpace(nodeText(child, content)) == want) {
+			return true
+		}
+	}
+	return false
 }
 
 // kotlinDeclarationJVMName reads a function's own @JvmName from its structured

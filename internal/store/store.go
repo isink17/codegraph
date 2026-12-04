@@ -2491,7 +2491,6 @@ func (s *Store) replaceFileGraphsBatchWithStats(ctx context.Context, repoID, sca
 	if err != nil {
 		return result, err
 	}
-
 	upsertFileStmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO files(repo_id, path, language, size_bytes, mtime_unix_ns, content_sha256, parse_state, last_scan_id, indexed_at, is_deleted, parser_profile, parser_call_edges, parser_semantic_epoch)
 		VALUES(?, ?, ?, ?, ?, ?, 'indexed', ?, ?, 0, ?, ?, ?)
@@ -5578,6 +5577,25 @@ func (s *Store) ResolveEdgesForPathsAndNames(ctx context.Context, repoID int64, 
 	if err != nil {
 		return ResolveEdgesForNamesStats{}, err
 	}
+	_, kotlinChanged := languageScope["kotlin"]
+	_, javaChanged := languageScope["java"]
+	if kotlinChanged || javaChanged {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return ResolveEdgesForNamesStats{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE edges SET dst_symbol_id=NULL,resolution_strategy='',resolution_confidence='' WHERE repo_id=? AND edge_kind IN ('type_hierarchy','method_override')`, repoID); err != nil {
+			_ = tx.Rollback()
+			return ResolveEdgesForNamesStats{}, err
+		}
+		if _, err := resolveKotlinScope(ctx, tx, repoID, nil); err != nil {
+			_ = tx.Rollback()
+			return ResolveEdgesForNamesStats{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return ResolveEdgesForNamesStats{}, err
+		}
+	}
 	if err := s.resolveEdgesForPaths(ctx, repoID, paths, moduleVeto, scopes); err != nil {
 		return ResolveEdgesForNamesStats{}, err
 	}
@@ -6692,7 +6710,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	}
 	hierarchyIDs := make(map[int64]struct{})
 	for _, target := range targets {
-		if target.edgeKind == EdgeKindTypeHierarchy && target.srcLanguage == "kotlin" {
+		if (target.edgeKind == EdgeKindTypeHierarchy || target.edgeKind == EdgeKindMethodOverride) && target.srcLanguage == "kotlin" {
 			hierarchyIDs[target.edgeID] = struct{}{}
 		}
 	}
@@ -6744,7 +6762,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	for _, target := range targets {
 		// Kotlin hierarchy edges are resolved only by the evidence-scoped pass;
 		// generic name binding must never rewrite them into call edges.
-		if target.edgeKind == EdgeKindTypeHierarchy {
+		if target.edgeKind == EdgeKindTypeHierarchy || target.edgeKind == EdgeKindMethodOverride {
 			continue
 		}
 		if _, owned := swiftIDs[target.edgeID]; owned {

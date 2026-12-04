@@ -662,6 +662,28 @@ fun run(): Response = newCall().execute()`,
 	if !reflect.DeepEqual(hierarchy, wantHierarchy) {
 		t.Fatalf("hierarchy edges = %v, want %v", hierarchy, wantHierarchy)
 	}
+	rows.Close()
+	rows, err = r.raw(t).Query(`SELECT src.qualified_name, dst.qualified_name, e.edge_kind, e.resolution_strategy
+		FROM edges e JOIN symbols src ON src.id=e.src_symbol_id JOIN symbols dst ON dst.id=e.dst_symbol_id
+		WHERE e.repo_id=? AND e.edge_kind=? ORDER BY src.qualified_name`, r.repoID, "method_override")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var overrides []string
+	for rows.Next() {
+		var src, dst, kind, strategy string
+		if err := rows.Scan(&src, &dst, &kind, &strategy); err != nil {
+			t.Fatal(err)
+		}
+		if kind != "method_override" || strategy != "kotlin_method_override" {
+			t.Fatalf("invalid override %s->%s kind=%q strategy=%q", src, dst, kind, strategy)
+		}
+		overrides = append(overrides, src+"->"+dst)
+	}
+	if !reflect.DeepEqual(overrides, []string{"demo.OtherCall.execute->demo.Call.execute", "demo.RealCall.execute->demo.Call.execute"}) {
+		t.Fatalf("override edges = %v", overrides)
+	}
 	callers, err := r.store.FindCallers(r.ctx, r.repoID, "demo.Call", 0, 20, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -722,4 +744,119 @@ func TestCG142KotlinHierarchyExplicitImportLifecycle(t *testing.T) {
 	r.update(t, "Other.kt")
 	assertHierarchy("")
 	r.assertFreshParity(t, "hierarchy explicit-import lifecycle")
+}
+
+func TestCG142KotlinOverrideIdentityAndPersistedLifecycle(t *testing.T) {
+	parent := `package api
+class Request
+class Result
+interface Parent { fun run(x: Request): Result }`
+	child := `package impl
+import api.Parent
+import api.Request
+import api.Result
+class Child : Parent { override fun run(x: Request): Result = Result() }`
+	r := newLifecycleRepo(t, tree{"api/Parent.kt": parent, "impl/Child.kt": child})
+	stage := "initial"
+	assertOverride := func(want bool) {
+		var n int
+		err := r.raw(t).QueryRow(`SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id=e.src_symbol_id JOIN symbols dst ON dst.id=e.dst_symbol_id WHERE e.repo_id=? AND s.qualified_name='impl.Child.run' AND e.edge_kind='method_override' AND e.resolution_confidence='high'`, r.repoID).Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (want && n != 1) || (!want && n != 0) {
+			t.Fatalf("stage=%s override resolved=%v, want %v", stage, n == 1, want)
+		}
+	}
+	assertOverride(true)
+
+	// The parent declaration is already persisted; changing only its type must
+	// clear the old high-confidence override on the incremental path.
+	r.write(t, "api/Parent.kt", `package api
+class Request
+class Result
+class Other
+interface Parent { fun run(x: Other): Result }`)
+	stage = "parent change"
+	r.update(t, "api/Parent.kt")
+	assertOverride(false)
+	r.assertFreshParity(t, "parent signature change")
+
+	// Re-add the exact provider and prove the edge can be recomputed.
+	r.write(t, "api/Parent.kt", parent)
+	r.update(t, "api/Parent.kt")
+	assertOverride(true)
+	r.remove(t, "api/Parent.kt")
+	r.update(t, "api/Parent.kt")
+	assertOverride(false)
+	r.assertFreshParity(t, "parent deletion")
+	r.write(t, "api/Parent.kt", parent)
+	r.update(t, "api/Parent.kt")
+	assertOverride(true)
+
+	// Same spelling, different authenticated provider: ambiguity must refuse.
+	r.write(t, "other/Request.kt", "package api\nclass Request")
+	r.update(t, "other/Request.kt")
+	assertOverride(false)
+	r.assertFreshParity(t, "competing type identity")
+
+	r.remove(t, "other/Request.kt")
+	r.update(t, "other/Request.kt")
+	assertOverride(true)
+	// Unknown evidence and non-contiguous slots are refused by an actual resolver run.
+	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET syntax_state='unknown' WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter' AND ordinal=0`, r.repoID, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.raw(t).Exec(`UPDATE edges SET dst_symbol_id=NULL,resolution_confidence='unresolved',resolution_strategy='' WHERE repo_id=? AND edge_kind='method_override'`, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.ResolveEdgesForPathsAndNames(r.ctx, r.repoID, []string{"impl/Child.kt"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertOverride(false)
+	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET syntax_state='known' WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter' AND ordinal=0`, r.repoID, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.ResolveEdgesForPathsAndNames(r.ctx, r.repoID, []string{"impl/Child.kt"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertOverride(true)
+	if _, err := r.raw(t).Exec(`UPDATE jvm_callable_type_evidence SET ordinal=99 WHERE repo_id=? AND symbol_id=(SELECT id FROM symbols WHERE repo_id=? AND qualified_name='impl.Child.run') AND position='parameter'`, r.repoID, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.raw(t).Exec(`UPDATE edges SET dst_symbol_id=NULL,resolution_confidence='unresolved',resolution_strategy='' WHERE repo_id=? AND edge_kind='method_override'`, r.repoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.ResolveEdgesForPathsAndNames(r.ctx, r.repoID, []string{"impl/Child.kt"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertOverride(false)
+}
+
+func TestCG142KotlinOverrideCallableShapeRefusesUnsupportedPersistedForms(t *testing.T) {
+	for _, tc := range []struct {
+		name, parentMethod, childMethod string
+		want                            int
+	}{
+		{"ordinary compatible", "fun run(x: Request): Result", "override fun run(x: Request): Result = Result()", 1},
+		{"suspend parent ordinary child", "suspend fun run(x: Request): Result", "override fun run(x: Request): Result = Result()", 0},
+		{"vararg parent ordinary child", "fun run(vararg x: Request): Result", "override fun run(x: Request): Result = Result()", 0},
+		{"matching suspend shape", "suspend fun run(x: Request): Result", "override suspend fun run(x: Request): Result = Result()", 0},
+		{"matching vararg shape", "fun run(vararg x: Request): Result", "override fun run(vararg x: Request): Result = Result()", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLifecycleRepo(t, tree{
+				"api/Parent.kt": "package api\nclass Request\nclass Result\ninterface Parent { " + tc.parentMethod + " }",
+				"impl/Child.kt": "package impl\nimport api.Parent\nimport api.Request\nimport api.Result\nclass Child : Parent { " + tc.childMethod + " }",
+			})
+			var got int
+			if err := r.raw(t).QueryRow(`SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id=e.src_symbol_id JOIN symbols d ON d.id=e.dst_symbol_id WHERE e.repo_id=? AND s.qualified_name='impl.Child.run' AND e.edge_kind='method_override' AND e.resolution_confidence='high'`, r.repoID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("high-confidence method_override count=%d, want %d", got, tc.want)
+			}
+			r.assertFreshParity(t, tc.name)
+		})
+	}
 }

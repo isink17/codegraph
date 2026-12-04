@@ -524,7 +524,7 @@ func TestKotlinV5ToV6JvmNameConvergence(t *testing.T) {
 	if summary.FilesChanged != 3 || summary.FilesIndexed != 3 || strings.Join(summary.ParserProfileLanguages, ",") != "kotlin" {
 		t.Fatalf("v5-to-v6 update=%+v", summary)
 	}
-	for path, want := range map[string]string{"Actions.kt": "treesitter:kotlin:v16", "Service.kt": "treesitter:kotlin:v16", "Other.kt": "treesitter:kotlin:v16", "Caller.java": "treesitter:java:v14", "main.go": "go-ast:go:v6", "caller.ts": "treesitter:typescript:v2"} {
+	for path, want := range map[string]string{"Actions.kt": "treesitter:kotlin:v17", "Service.kt": "treesitter:kotlin:v17", "Other.kt": "treesitter:kotlin:v17", "Caller.java": "treesitter:java:v14", "main.go": "go-ast:go:v6", "caller.ts": "treesitter:typescript:v2"} {
 		if got := fileParserProfile(t, s.raw(t), repo, path); got != want {
 			t.Fatalf("%s profile=%q, want %q", path, got, want)
 		}

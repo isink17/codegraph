@@ -297,7 +297,7 @@ func (s *Store) extendingDstNames(ctx context.Context, repoID int64, qnamesByIdx
 	rows, err := s.neighborQuery(ctx, `
 		SELECT DISTINCT e.dst_name
 		FROM edges e
-		WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.edge_kind <> 'type_hierarchy' AND e.dst_name != ''
+		WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.edge_kind NOT IN ('type_hierarchy','method_override') AND e.dst_name != ''
 	`, repoID)
 	if err != nil {
 		return nil, err
@@ -353,7 +353,7 @@ func (s *Store) unresolvedDstNamesBySeed(ctx context.Context, repoID int64, srcI
 			SELECT DISTINCT e.src_symbol_id, e.dst_name
 			FROM edges e
 			WHERE e.repo_id = ? AND e.src_symbol_id IN (`+placeholders(len(chunk))+`)
-			  AND e.dst_symbol_id IS NULL AND e.edge_kind <> 'type_hierarchy' AND e.dst_name != ''
+			  AND e.dst_symbol_id IS NULL AND e.edge_kind NOT IN ('type_hierarchy','method_override') AND e.dst_name != ''
 			ORDER BY e.src_symbol_id ASC, e.dst_name ASC
 		`, args...)
 		if err != nil {
@@ -403,7 +403,7 @@ func callerCandidateSQL(legs candidateLegs) (string, int) {
 	if legs.ids {
 		branches = append(branches, `SELECT sd.idx, e.src_symbol_id
 			FROM sd CROSS JOIN edges e ON e.dst_symbol_id = sd.sid
-			WHERE e.repo_id = ? AND e.edge_kind <> 'type_hierarchy'`)
+			WHERE e.repo_id = ? AND e.edge_kind NOT IN ('type_hierarchy','method_override')`)
 		repoArgs++
 	}
 	if legs.names {
@@ -443,7 +443,7 @@ func callerCandidateSQL(legs candidateLegs) (string, int) {
 		// the one thing that needs the writer's path.
 		branches = append(branches, `SELECT nm.idx, e.src_symbol_id
 			FROM nm CROSS JOIN edges e ON e.dst_name = nm.dname
-			WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.edge_kind <> 'type_hierarchy'
+			WHERE e.repo_id = ? AND e.dst_symbol_id IS NULL AND e.edge_kind NOT IN ('type_hierarchy','method_override')
 			  AND ((nm.gated = 0 AND nm.lang = '') OR EXISTS (
 			        SELECT 1 FROM symbols src
 			        WHERE src.id = e.src_symbol_id
@@ -472,7 +472,7 @@ func calleeCandidateSQL(legs candidateLegs) (string, int) {
 		// is the only thing left to seek on; the rows selected are identical.
 		branches = append(branches, `SELECT sd.idx, e.dst_symbol_id
 			FROM sd CROSS JOIN edges e ON e.src_symbol_id = sd.sid
-			WHERE e.repo_id = ? AND e.edge_kind <> 'type_hierarchy' AND +e.dst_symbol_id IS NOT NULL`)
+			WHERE e.repo_id = ? AND e.edge_kind NOT IN ('type_hierarchy','method_override') AND +e.dst_symbol_id IS NOT NULL`)
 		repoArgs++
 	}
 	if legs.fallback {
