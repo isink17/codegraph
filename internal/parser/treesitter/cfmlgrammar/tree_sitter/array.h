@@ -161,7 +161,11 @@ extern "C" {
 // Array(T) is accessed through this erased view by the helpers below. Mark the
 // view as aliasable: GCC's default strict-aliasing otherwise turns the
 // Array(Tag) scanner storage cast into undefined behavior.
-typedef Array(void) Array __attribute__((__may_alias__));
+typedef struct __attribute__((__may_alias__)) {
+  void *contents;
+  uint32_t size;
+  uint32_t capacity;
+} Array;
 #else
 typedef Array(void) Array;
 #endif
