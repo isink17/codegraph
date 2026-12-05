@@ -24,26 +24,39 @@ cat >"$work/runner" <<'EOF'
 set -euo pipefail
 if [[ $1 == -test.list ]]; then printf '%s\n' TestPass TestRace TestFail; exit 0; fi
 case "$*" in *TestPass*) echo '--- PASS: TestPass (0.01s)' ;; esac
-case "$*" in *TestRace*) echo 'WARNING: DATA RACE'; echo '--- PASS: TestRace (0.01s)' ;; esac
+case "$*" in *TestRace*)
+  if [[ ${FAKE_RACE:-0} == 1 ]]; then echo 'WARNING: DATA RACE'; fi
+  echo '--- PASS: TestRace (0.01s)' ;;
+esac
 case "$*" in
   *TestFail*)
     if [[ ${FAKE_FAIL:-0} == 1 ]]; then echo '--- FAIL: TestFail (0.01s)'; exit 1; fi
     echo '--- PASS: TestFail (0.01s)'
     ;;
 esac
+exit 0
 EOF
 chmod +x "$fakebin/go" "$work/runner"
 
 out="$work/evidence"
 FAKE_RUNNER="$work/runner" PATH="$fakebin:$PATH" OUT="$out" CHUNK=2 TIMEOUT=1m \
   bash "$root/scripts/store-race/run.sh"
-grep -q $'races=1' "$out/summary.tsv"
+grep -q $'races=0' "$out/summary.tsv"
 grep -q $'rc=0' "$out/summary.tsv"
 test "$(grep -c 'complete=yes' "$out/summary.tsv")" -eq 2
 grep -q $'chunk.001\ttests=1\tpass=1\tfail=0\tskip=0' "$out/summary.tsv"
+RESUME=1 OUT="$out" CHUNK=2 PATH="$fakebin:$PATH" bash "$root/scripts/store-race/run.sh"
 ! PATH="$fakebin:$PATH" OUT="$out" bash "$root/scripts/store-race/run.sh" >/dev/null 2>&1
 grep -q $'tests=3' "$out/plan.txt"
 test "$(wc -l < "$out/tests.txt")" -eq 3
+
+out_race="$work/evidence-race"
+if FAKE_RACE=1 FAKE_RUNNER="$work/runner" PATH="$fakebin:$PATH" OUT="$out_race" CHUNK=2 TIMEOUT=1m \
+  bash "$root/scripts/store-race/run.sh" >/dev/null 2>&1; then
+  echo 'expected race report to fail qualification' >&2
+  exit 1
+fi
+grep -q $'races=1' "$out_race/summary.tsv"
 
 out_fail="$work/evidence-fail"
 if FAKE_FAIL=1 FAKE_RUNNER="$work/runner" PATH="$fakebin:$PATH" OUT="$out_fail" CHUNK=2 TIMEOUT=1m \
@@ -53,5 +66,15 @@ if FAKE_FAIL=1 FAKE_RUNNER="$work/runner" PATH="$fakebin:$PATH" OUT="$out_fail" 
 fi
 grep -q $'chunk.001\ttests=1\tpass=0\tfail=1\tskip=0' "$out_fail/summary.tsv"
 grep -q $'rc=1' "$out_fail/summary.tsv"
+
+for kind in altered missing; do
+  copy="$work/evidence-$kind"
+  cp -R "$out" "$copy"
+  if [[ $kind == altered ]]; then sed -i '' '1s/TestPass/TestOther/' "$copy/chunk.000"; else rm "$copy/chunk.001"; fi
+  if RESUME=1 OUT="$copy" CHUNK=2 PATH="$fakebin:$PATH" bash "$root/scripts/store-race/run.sh" >/dev/null 2>&1; then
+    echo "expected $kind evidence refusal" >&2
+    exit 1
+  fi
+done
 
 echo 'store-race: regression passed'
