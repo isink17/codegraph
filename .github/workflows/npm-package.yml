@@ -23,13 +23,14 @@ on:
       - '.github/scripts/verify-release-assets_test.sh'
       - '.github/workflows/npm-package.yml'
       - '.github/workflows/release.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   release-shaped:
-    if: ${{ (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[release-dry-run]')) || (github.event_name == 'push' && startsWith(github.ref_name, 'ci/release-matrix-')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[release-dry-run]')) || (github.event_name == 'push' && startsWith(github.ref_name, 'ci/release-matrix-')) }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -105,7 +106,7 @@ jobs:
           retention-days: 1
 
   release-shape-check:
-    if: ${{ (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[release-dry-run]')) || (github.event_name == 'push' && startsWith(github.ref_name, 'ci/release-matrix-')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[release-dry-run]')) || (github.event_name == 'push' && startsWith(github.ref_name, 'ci/release-matrix-')) }}
     needs: release-shaped
     runs-on: ubuntu-latest
     steps:
