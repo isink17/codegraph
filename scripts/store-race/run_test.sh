@@ -67,10 +67,18 @@ fi
 grep -q $'chunk.001\ttests=1\tpass=0\tfail=1\tskip=0' "$out_fail/summary.tsv"
 grep -q $'rc=1' "$out_fail/summary.tsv"
 
-for kind in altered missing; do
+for kind in altered missing empty truncated wrong-identity duplicate-summary bad-count; do
   copy="$work/evidence-$kind"
   cp -R "$out" "$copy"
-  if [[ $kind == altered ]]; then sed -i '' '1s/TestPass/TestOther/' "$copy/chunk.000"; else rm "$copy/chunk.001"; fi
+  case "$kind" in
+    altered) printf 'TestOther\nTestRace\n' >"$copy/chunk.000" ;;
+    missing) rm "$copy/chunk.001" ;;
+    empty) : >"$copy/chunk.000.log" ;;
+    truncated) printf '%s\n' '--- PASS: TestPass (0.01s)' >"$copy/chunk.000.log" ;;
+    wrong-identity) printf '%s\n%s\n' '--- PASS: TestOther (0.01s)' '--- PASS: TestRace (0.01s)' >"$copy/chunk.000.log" ;;
+    duplicate-summary) cp "$copy/summary.tsv" "$copy/summary.tmp"; cat "$copy/summary.tmp" >>"$copy/summary.tsv"; rm "$copy/summary.tmp" ;;
+    bad-count) sed 's/races=0/races=1/' "$copy/summary.tsv" >"$copy/summary.tmp" && mv "$copy/summary.tmp" "$copy/summary.tsv" ;;
+  esac
   if RESUME=1 OUT="$copy" CHUNK=2 PATH="$fakebin:$PATH" bash "$root/scripts/store-race/run.sh" >/dev/null 2>&1; then
     echo "expected $kind evidence refusal" >&2
     exit 1

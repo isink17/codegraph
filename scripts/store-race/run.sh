@@ -28,8 +28,9 @@ if [[ ${RESUME:-0} == 1 ]]; then
 		echo "incomplete evidence directory: $OUT" >&2
 		exit 1
 	}
-	cmp -s <(printf 'root=%s\nhead=%s\ntree=%s\n' "$ROOT" "$(git -C "$ROOT" rev-parse HEAD)" "$(git -C "$ROOT" rev-parse HEAD^{tree})") <(sed -n '1,3p' "$IDENTITY") || {
-		echo "source identity differs; use a new evidence directory: $OUT" >&2
+	recorded_head=$(sed -n 's/^head=//p' "$IDENTITY")
+	[[ -n "$recorded_head" ]] && git -C "$ROOT" diff --quiet "$recorded_head" -- internal/store go.mod go.sum || {
+		echo "relevant source identity differs; use a new evidence directory: $OUT" >&2
 		exit 1
 	}
 	[[ "$(shasum -a 256 "$BIN" | awk '{print $1}')" == "$(sed -n 's/^binary_sha256=//p' "$IDENTITY")" ]] || {
@@ -49,6 +50,10 @@ if [[ ${RESUME:-0} == 1 ]]; then
 		exit 1
 	}
 else
+	git -C "$ROOT" diff --quiet -- internal/store go.mod go.sum || {
+		echo "refusing to compile race binary from dirty relevant source" >&2
+		exit 1
+	}
 	(cd "$ROOT" && go test -race -c -o "$BIN" ./internal/store) || exit 1
 	"$BIN" -test.list '.*' | grep -E '^(Test|Fuzz|Example)' >"$OUT/tests.txt" || exit 1
 	printf 'root=%s\nhead=%s\ntree=%s\nbinary_sha256=%s\n' \
@@ -103,7 +108,10 @@ for c in "${selected[@]}"; do
 	if [[ -e "$OUT/$name.log" ]]; then
 		if [[ ${RESUME:-0} == 1 ]]; then
 			want=$(wc -l <"$c" | tr -d ' ')
-			row=$(awk -v n="$name" '$1 == n { print; found=1 } END { exit !found }' "$OUT/summary.tsv" 2>/dev/null) || {
+			[[ -s "$OUT/$name.log" ]] || { echo "empty retained log: $name" >&2; status=1; continue; }
+			row_count=$(awk -v n="$name" '$1 == n { count++ } END { print count+0 }' "$OUT/summary.tsv")
+			[[ $row_count -eq 1 ]] || { echo "summary row count differs: $name" >&2; status=1; continue; }
+			row=$(awk -v n="$name" '$1 == n { print }' "$OUT/summary.tsv") || {
 				echo "missing summary for retained chunk: $name" >&2; status=1; continue
 			}
 			if ! awk -v want="$want" 'BEGIN { FS="\t" }
@@ -114,6 +122,21 @@ for c in "${selected[@]}"; do
 				} END { exit !ok }' <<<"$row"; then
 				echo "invalid retained chunk evidence: $name" >&2; status=1; continue
 			fi
+			actual_tmp=$(mktemp "$OUT/.actual.XXXXXX") || exit 1
+			awk '/^--- (PASS|FAIL|SKIP): / { print $3 }' "$OUT/$name.log" >"$actual_tmp"
+			if ! cmp -s "$c" "$actual_tmp"; then
+				echo "retained log identities differ: $name" >&2; rm -f "$actual_tmp"; status=1; continue
+			fi
+			pass=$(grep -c '^--- PASS: ' "$OUT/$name.log" || true)
+			fail=$(grep -c '^--- FAIL: ' "$OUT/$name.log" || true)
+			skip=$(grep -c '^--- SKIP: ' "$OUT/$name.log" || true)
+			races=$(grep -c '^WARNING: DATA RACE' "$OUT/$name.log" || true)
+			if ! awk -v want="$want" -v pass="$pass" -v fail="$fail" -v skip="$skip" -v races="$races" 'BEGIN { FS="\t" }
+				$2 == "tests=" want && $3 == "pass=" pass && $4 == "fail=" fail &&
+				$5 == "skip=" skip && $6 == "races=" races { ok=1 } END { exit !ok }' <<<"$row"; then
+				echo "retained log counts differ: $name" >&2; rm -f "$actual_tmp"; status=1; continue
+			fi
+			rm -f "$actual_tmp"
 			continue
 		fi
 		echo "refusing to overwrite existing chunk evidence: $OUT/$name.log" >&2
