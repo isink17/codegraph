@@ -254,10 +254,68 @@ jobs:
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
           }
 
+  # Linux is the fast native rich-CGO qualification leg. Keep it independent
+  # from Windows so a slow Windows store run cannot hide a Linux failure.
+  test-linux:
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Show native toolchain
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH CGO_ENABLED CC
+          gcc --version | head -n 1
+      - name: Run native rich-CGO tests
+        run: go test -json -timeout 30m ./... > go-test-linux.json
+      - name: Upload test census
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-linux
+          path: go-test-linux.json
+          retention-days: 14
+
+  test-no-cgo:
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run final no-CGO contract
+        run: |
+          set -euo pipefail
+          go test ./internal/cli ./internal/store ./internal/mcp ./internal/indexer ./internal/doctor -run 'GraphCapability|RelationshipResponses|SymbolsOnlyLanguage|SupportedLanguagesReports|FreshIndexEqualsUpdate|ParserProfile'
+          go build ./cmd/codegraph
+          go vet ./...
+
   # One stable result for branch rules. Fails on any failed or cancelled job,
   # and when classification failed; docs-only skips are accepted explicitly.
   ci:
-    needs: [changes, test-windows]
+    needs: [changes, test-windows, test-linux, test-no-cgo]
     if: ${{ always() }}
     runs-on: windows-latest
     timeout-minutes: 5
