@@ -2,10 +2,23 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
 )
+
+func prepareBenchResolverTables(ctx context.Context, s *Store, tx *sql.Tx, repoID int64) error {
+	if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_csharp_scope_veto(edge_id INTEGER PRIMARY KEY)`)
+	return err
+}
 
 // BenchmarkResolveEdgesBySlashSuffix_SlashOnly drives only the slash-suffix
 // branch inside resolveEdgesBySlashSuffix: dst_name has zero dots so the
@@ -69,7 +82,7 @@ func BenchmarkResolveEdgesBySlashSuffix_SlashOnly(b *testing.B) {
 		// The strategies read the per-resolve veto relations, so a benchmark
 		// that drives one directly has to build them exactly as ResolveEdges
 		// does. Untimed: it is setup, not the strategy under measurement.
-		if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		if err := prepareBenchResolverTables(ctx, s, tx, repoID); err != nil {
 			b.Fatalf("prepareResolverTables() error = %v", err)
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`); err != nil {
@@ -147,7 +160,7 @@ func BenchmarkResolveEdgesBySlashSuffix_DotTail2(b *testing.B) {
 		// The strategies read the per-resolve veto relations, so a benchmark
 		// that drives one directly has to build them exactly as ResolveEdges
 		// does. Untimed: it is setup, not the strategy under measurement.
-		if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		if err := prepareBenchResolverTables(ctx, s, tx, repoID); err != nil {
 			b.Fatalf("prepareResolverTables() error = %v", err)
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`); err != nil {
@@ -225,7 +238,7 @@ func BenchmarkResolveEdgesByDotSuffix(b *testing.B) {
 		// The strategies read the per-resolve veto relations, so a benchmark
 		// that drives one directly has to build them exactly as ResolveEdges
 		// does. Untimed: it is setup, not the strategy under measurement.
-		if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		if err := prepareBenchResolverTables(ctx, s, tx, repoID); err != nil {
 			b.Fatalf("prepareResolverTables() error = %v", err)
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`); err != nil {
@@ -306,7 +319,7 @@ func BenchmarkResolveEdgesByDotSuffixLargeScale(b *testing.B) {
 		// The strategies read the per-resolve veto relations, so a benchmark
 		// that drives one directly has to build them exactly as ResolveEdges
 		// does. Untimed: it is setup, not the strategy under measurement.
-		if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		if err := prepareBenchResolverTables(ctx, s, tx, repoID); err != nil {
 			b.Fatalf("prepareResolverTables() error = %v", err)
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`); err != nil {
@@ -383,7 +396,7 @@ func BenchmarkResolveEdgesBySlashSuffix_SlashOnlyLargeScale(b *testing.B) {
 		// The strategies read the per-resolve veto relations, so a benchmark
 		// that drives one directly has to build them exactly as ResolveEdges
 		// does. Untimed: it is setup, not the strategy under measurement.
-		if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		if err := prepareBenchResolverTables(ctx, s, tx, repoID); err != nil {
 			b.Fatalf("prepareResolverTables() error = %v", err)
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`); err != nil {
@@ -467,7 +480,7 @@ func BenchmarkResolveEdgesBySlashSuffix_DotTail2LargeScale(b *testing.B) {
 		// The strategies read the per-resolve veto relations, so a benchmark
 		// that drives one directly has to build them exactly as ResolveEdges
 		// does. Untimed: it is setup, not the strategy under measurement.
-		if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		if err := prepareBenchResolverTables(ctx, s, tx, repoID); err != nil {
 			b.Fatalf("prepareResolverTables() error = %v", err)
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`); err != nil {
@@ -532,7 +545,7 @@ func BenchmarkResolveEdgesBySlashSuffix_NoUnresolved(b *testing.B) {
 		// The strategies read the per-resolve veto relations, so a benchmark
 		// that drives one directly has to build them exactly as ResolveEdges
 		// does. Untimed: it is setup, not the strategy under measurement.
-		if err := s.prepareResolverTables(ctx, tx, repoID); err != nil {
+		if err := prepareBenchResolverTables(ctx, s, tx, repoID); err != nil {
 			b.Fatalf("prepareResolverTables() error = %v", err)
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_resolver_own_module_veto(edge_id INTEGER PRIMARY KEY)`); err != nil {
