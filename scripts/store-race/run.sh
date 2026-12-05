@@ -17,6 +17,13 @@ OUT=$(cd "$OUT" && pwd)
 BIN=$OUT/store.race.test
 IDENTITY=$OUT/identity.txt
 
+allowed_resume_path() {
+	case "$1" in
+		scripts/store-race/run.sh|scripts/store-race/run_test.sh) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 if [[ ${RESUME:-0} != 1 && -n "$(find "$OUT" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
 	echo "refusing to overwrite existing evidence directory: $OUT" >&2
 	exit 1
@@ -29,10 +36,17 @@ if [[ ${RESUME:-0} == 1 ]]; then
 		exit 1
 	}
 	recorded_head=$(sed -n 's/^head=//p' "$IDENTITY")
-	[[ -n "$recorded_head" ]] && git -C "$ROOT" diff --quiet "$recorded_head" -- internal/store go.mod go.sum || {
-		echo "relevant source identity differs; use a new evidence directory: $OUT" >&2
+	recorded_tree=$(sed -n 's/^tree=//p' "$IDENTITY")
+	[[ -n "$recorded_head" && "$recorded_tree" == "$(git -C "$ROOT" rev-parse "$recorded_head^{tree}" 2>/dev/null)" ]] || {
+		echo "recorded source identity is invalid: $OUT" >&2
 		exit 1
 	}
+	while IFS= read -r path; do
+		[[ -z "$path" ]] || allowed_resume_path "$path" || {
+			echo "relevant source identity differs: $path" >&2
+			exit 1
+		}
+	done < <({ git -C "$ROOT" diff --name-only "$recorded_head"; git -C "$ROOT" ls-files --others --exclude-standard; } | sort -u)
 	[[ "$(shasum -a 256 "$BIN" | awk '{print $1}')" == "$(sed -n 's/^binary_sha256=//p' "$IDENTITY")" ]] || {
 		echo "race binary identity differs; use a new evidence directory: $OUT" >&2
 		exit 1
@@ -50,10 +64,13 @@ if [[ ${RESUME:-0} == 1 ]]; then
 		exit 1
 	}
 else
-	git -C "$ROOT" diff --quiet -- internal/store go.mod go.sum || {
-		echo "refusing to compile race binary from dirty relevant source" >&2
-		exit 1
-	}
+	while IFS= read -r entry; do
+		path=${entry:3}
+		allowed_resume_path "$path" || {
+			echo "refusing to compile race binary from dirty source: $path" >&2
+			exit 1
+		}
+	done < <(git -C "$ROOT" status --porcelain --untracked-files=all)
 	(cd "$ROOT" && go test -race -c -o "$BIN" ./internal/store) || exit 1
 	"$BIN" -test.list '.*' | grep -E '^(Test|Fuzz|Example)' >"$OUT/tests.txt" || exit 1
 	printf 'root=%s\nhead=%s\ntree=%s\nbinary_sha256=%s\n' \

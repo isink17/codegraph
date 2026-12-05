@@ -85,4 +85,19 @@ for kind in altered missing empty truncated wrong-identity duplicate-summary bad
   fi
 done
 
+gitwork="$work/git-provenance"
+mkdir -p "$gitwork"
+git -C "$gitwork" init -q
+git -C "$gitwork" config user.email test@example.invalid
+git -C "$gitwork" config user.name test
+printf 'base\n' >"$gitwork/internal.go"
+git -C "$gitwork" add internal.go && git -C "$gitwork" commit -qm base
+base=$(git -C "$gitwork" rev-parse HEAD)
+printf 'staged\n' >"$gitwork/internal.go"
+printf 'untracked\n' >"$gitwork/dependency.go"
+test -n "$(git -C "$gitwork" status --porcelain --untracked-files=all)"
+git -C "$gitwork" add internal.go
+test -n "$(git -C "$gitwork" diff --name-only "$base")"
+printf 'scripts/store-race/run.sh\n' | while IFS= read -r p; do case "$p" in scripts/store-race/run.sh|scripts/store-race/run_test.sh) ;; *) exit 1 ;; esac; done
+
 echo 'store-race: regression passed'
