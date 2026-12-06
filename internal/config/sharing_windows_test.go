@@ -38,8 +38,12 @@ func TestLoadRepoClassifiesAWindowsSharingBarrier(t *testing.T) {
 	}
 	defer windows.CloseHandle(h)
 
-	_, err = LoadRepo(root)
-	if !errors.Is(err, ErrRepoConfigBusy) {
-		t.Fatalf("LoadRepo error = %v, want ErrRepoConfigBusy", err)
+	for repetition := 1; repetition <= 3; repetition++ {
+		for iteration := 1; iteration <= 20; iteration++ {
+			_, err = LoadRepo(root)
+			if !errors.Is(err, ErrRepoConfigBusy) {
+				t.Fatalf("repetition %d iteration %d: LoadRepo error = %v, want ErrRepoConfigBusy", repetition, iteration, err)
+			}
+		}
 	}
 }
