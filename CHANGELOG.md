@@ -1,8 +1,6 @@
 # Changelog
 
-## v2.0.0 - 06-12-2026
-
-Release date is provisional pending owner confirmation. This section is the release candidate; no tag or publication is implied.
+## Unreleased
 
 - Ruby: an argument-less bare identifier inside a method (`helper`, `puts helper`, `helper.to_s`) is now a call to `helper` when the method declares no local variable, parameter or other binding of that name. It resolves like `helper()`: to a unique method of the caller's own class or module, otherwise it stays unresolved. A name the method declares anywhere is withheld for the whole method, so a call written before the first assignment produces no edge. On a 15,720-file corpus checked against Ruby's own parser (Prism), no emitted call was a local variable read, and the emitted calls cover 65% of Ruby's bare calls inside methods. Parser profile `treesitter:ruby:v7`: the next complete `update` reparses unchanged Ruby files. The non-CGO parser is unchanged.
 - Rust: an inner `#![cfg(...)]` is no longer ignored. A file, inline module, function, impl or trait body under one, or under a `#![cfg_attr(...)]` that may expand to a cfg, is read like an item under `#[cfg]`: calls into it, out of it, and through its imports and re-exports stay unresolved, and so do calls into a module file it declares. Before, they bound as `rust_module_scope` or `rust_use_scope` with high confidence although the code exists only in some configurations; rustc confirms each such call is absent in at least one. Re-exports inside a `#[cfg]`-gated inline module no longer bind either; its `use` declarations, like a gated file's, are still recorded as file imports. No cfg is evaluated, so calls between two items under the same cfg stay unresolved too. Parser profile `treesitter:rust:v7` (supersedes v6 above): the next `update` reparses Rust files.
@@ -23,8 +21,8 @@ Release date is provisional pending owner confirmation. This section is the rele
 - Add Svelte (`.svelte`) components, CGO builds only, symbols-only (profile `treesitter:svelte:v1`). The leading instance and module `<script>` blocks (JavaScript, or `lang="ts"`) are parsed with the existing TypeScript/JavaScript grammars for declarations, literal imports and call references, at their original positions; templates, directives, styles, `src` or preprocessed scripts and scripts after markup contribute nothing, and no call edge is resolved. Builds without CGO do not index `.svelte` files. See `docs/svelte-parser-provenance.md`.
 - Add Solidity (`.sol`) syntax indexing, CGO builds only (profile `treesitter:solidity:v1`): contracts, interfaces, libraries, functions, constructors, modifiers, events, custom errors, structs, enums and user-defined value types, with import paths, modifier invocations and call expressions recorded as unbound references. Calls, imports, inheritance, overloads and library dispatch are not resolved, and no edges are written. Builds without CGO do not index `.sol` files. See `docs/solidity-lp2-validation.md`.
 - Rust: a `mod name;` inside an inline module now links the file rustc loads. `pub mod m { pub mod sub; }` in `lib.rs` is `src/m/sub.rs`, one directory deeper per inline module, and in a non-root file `x.rs` it is `x/m/sub.rs`. Before, it linked `src/sub.rs` (or `x/sub.rs`), so `m::sub::s()` and `use crate::m::sub::s` bound with high confidence to an unrelated module's `s`, even when the right file was missing and rustc rejects the crate. Under an inline module with `#[path]`, `#[cfg]` or another attribute that may move or remove it, the declaration now links no file and such calls stay unresolved. Resolver policy Rust 3: the next `update` re-decides Rust edges without reparsing.
-
-<!-- Release step: these are the v2.0.0 notes. Before tagging, rename the heading above to `## v2.0.0 - DD-MM-YYYY` (the release date) and delete this comment. The release workflow publishes the section whose heading starts with `## v2.0.0 -` and fails without one. -->
+- **Release-scope decisions.** v2.0 retains proven, bounded JVM ABI support and conservative unresolved Java/Kotlin cases; broader compiler-backed source-to-bytecode identity and Java/Kotlin interoperability remain v2.1 scope. The native parser surface has 27 registered adapters covering 18 public language categories; capabilities remain bounded by adapter and build mode.
+- **Performance evidence.** P32 records accepted exceptions, without changing targets: `graph_stats` p50/p95 are 101.904/102.971 ms against the original 50 ms target; `architecture_overview` p50/p95 are 194.886/197.582 ms against the original 50 ms target. These are accepted exceptions, not PASS results.
 
 ### What CodeGraph 2.0 is
 
@@ -32,12 +30,12 @@ CodeGraph is a local-first code context engine and MCP server. It indexes a repo
 
 ### Highlights
 
-- **Languages.** Tree-sitter parsers in native (CGO) builds for 18 language categories: Go, Python, TypeScript, JavaScript, Java, Kotlin, Rust, C#, Ruby, Swift, PHP and C/C++ (including Metal and CUDA sources), plus new conservative Dart, Scala, Lua and HCL/Terraform/OpenTofu support, and symbols-only Solidity and Svelte indexing with no call resolution. Each language's resolution rules and limits are documented in `docs/scope-models.md` and `docs/README-detailed.md#supported-languages`.
+- **Languages.** 27 registered native adapters cover 18 public language categories: Go, Python, TypeScript, JavaScript, Java, Kotlin, Rust, C#, Ruby, Swift, PHP and C/C++ (including Metal and CUDA sources), plus conservative Dart, Scala, Lua and HCL/Terraform/OpenTofu support, and symbols-only Solidity and Svelte indexing with no call resolution. Each language's resolution rules and limits are documented in `docs/scope-models.md` and `docs/README-detailed.md#supported-languages`.
 - **Evidence-based resolution.** Versioned parser profiles and resolver policies: `update` reparses or re-decides only what a change affects, and fresh and incremental indexing are tested to produce the same graph. Callers, callees, impact, related tests and trace refuse an ambiguous symbol name instead of picking one.
 - **MCP surface.** 32 tools in the default full mode. An opt-in gateway mode (`--tool-mode gateway`) advertises four core tools plus `tool_search` and `tool_call` and reaches every other tool on demand.
 - **Context economy.** Progressive disclosure (`detail=card|skeleton|excerpt|full`, `card` by default over MCP), `format=compact` on bulk tools, a token-budgeted `context_for_task` with continuation cursors, and bounded result pages that reject out-of-range arguments.
 - **New analysis.** `diff` (semantic graph diff between two commits), `safe_to_edit` (fail-closed edit assessment), `check_constraints` (architectural dependency rules), `audit`, `explain` (why an edge is or is not resolved), Git history enrichment (`file_history`), a read-only `freshness` report in `stats`, `bench-queries`, `recover-scans`, and an explicitly invoked `export-gradle-evidence`.
-- **Distribution.** Native release archives for six platforms with SHA-256 sidecars; archives and the binary (`codegraph licenses`) carry `THIRD_PARTY_NOTICES`.
+- **Distribution.** Native release archives for six OS/architecture targets with SHA-256 sidecars; archives and the binary (`codegraph licenses`) carry `THIRD_PARTY_NOTICES`. Final platform qualification, signing, notarization and publication are not implied by this unreleased section.
 
 ### Breaking changes
 
@@ -66,7 +64,7 @@ Release archives: `linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64` (
 
 ### Qualification notes
 
-- Query performance retains the original 50 ms p95 target. Two measured exceptions are documented, not marked as passes: `graph_stats` measured 102.971 ms p95 versus 50 ms (baseline 102.18 ms, +0.775%), and `architecture_overview` measured 197.582 ms versus 50 ms (baseline 201.04 ms, -1.720%). These are accepted external technical-review recommendations; the targets remain unchanged.
+- Query performance retains the original 50 ms p95 target. Two accepted exceptions are documented, not marked as passes: `graph_stats` p50/p95 101.904/102.971 ms versus 50 ms; `architecture_overview` p50/p95 194.886/197.582 ms versus 50 ms. Measurements remain benchmark evidence; targets remain unchanged.
 
 ### Detailed changes
 
