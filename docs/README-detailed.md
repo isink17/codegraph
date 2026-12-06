@@ -103,7 +103,7 @@ More examples are in [`examples/`](../examples/README.md). The default full mode
 
 ## Supported languages
 
-Native CGO builds register 18 user-facing language categories through 17 adapters; JavaScript and TypeScript share the `typescript` adapter.
+Native CGO builds register 18 user-facing language categories through 27 native adapters; JavaScript and TypeScript share the `typescript` adapter. The category count is a public grouping, not a count of registered parser implementations.
 
 | Language | Extensions |
 |---|---|
@@ -125,6 +125,15 @@ Native CGO builds register 18 user-facing language categories through 17 adapter
 | C / C++ (including Metal and CUDA) | `.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.cxx`, `.hh`, `.hxx`, `.ipp`, `.metal`, `.cu`, `.cuh` |
 | Solidity (CGO only) | `.sol` |
 | Svelte (CGO only) | `.svelte` |
+
+The following registered adapters are intentionally not separate public
+semantic categories: they provide bounded syntax/reference extraction and do
+not claim general call-edge resolution: Bash (`.sh`, `.bash`), Luau (`.luau`),
+Vue (`.vue`), Astro (`.astro`), R (`.r`, `.R`), Objective-C (`.m`, `.mm`),
+Pascal (`.pas`, `.dpr`, `.dpk`, `.lpr`), COBOL (`.cob`, `.cbl`, `.cpy`), CFML
+(`.cfm`, `.cfml`, `.cfc`, `.cfhtml`, `.cfscript`), and VB.NET (`.vb`, `.bas`,
+`.cls`). Metal and CUDA are already included in the C/C++ category. These
+adapters are CGO-only and are unavailable in explicit no-CGO builds.
 
 The table describes native CGO adapter routing. Without CGO, the heuristic
 fallbacks also recognize JavaScript `.cjs` and Python `.pyw`; `.mts`/`.cts`,

@@ -9,6 +9,12 @@ on:
       - v2.0
     types: [opened, synchronize, reopened, edited, labeled]
   workflow_dispatch:
+    inputs:
+      cg160_windows:
+        description: 'Run dedicated CG160 native Windows barrier qualification'
+        required: false
+        default: false
+        type: boolean
 
 # A newer PR run supersedes its predecessor. Pushes get unique groups so
 # required branch validation is never cancelled by another CI run.
@@ -94,6 +100,11 @@ jobs:
 
       - name: Build
         run: go build ./cmd/codegraph
+
+      - name: Dedicated CG160 Windows barrier qualification
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.cg160_windows == true }}
+        shell: bash
+        run: go test ./internal/config -run '^TestLoadRepoClassifiesAWindowsSharingBarrier$' -count=1 -v
 
       - name: Diagnose standalone CFML test processes
         id: cfml-diagnostics
