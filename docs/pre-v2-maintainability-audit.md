@@ -146,10 +146,23 @@ frozen evidence are excluded from blanket renames.
 
 1. Trace `Indexer.runScan` state transitions and extract only a cohesive
    preflight/discovery helper, with fresh/incremental parity tests.
-2. Trace `insertParsedFileGraph` callers and extract one concrete batch-writing
-   responsibility while keeping the caller-owned SQL transaction.
+2. Trace `Store.resolveEdgeTargets` callers and SQL ordering before considering
+   any resolver extraction; preserve ambiguity refusal and evidence provenance.
 3. Measure query/index benchmarks before considering allocations or SQL changes.
 4. Expand this census package-by-package before any deletion claim.
+
+## Architecture extraction
+
+`insertParsedFileGraph` now delegates file identity and Rust lexical-scope
+fact persistence to `insertParsedFileScopeEvidence`. The extraction keeps the
+caller-owned `*sql.Tx`, insertion order, batching, and error propagation
+unchanged; it removes 28 lines from the graph orchestration function and gives
+the file/Rust scope tables one ownership boundary. Store and indexer tests
+passed after the extraction; no behavior-changing optimization was made.
+
+The exact-head CodeGraph refresh completed at scan 38 for `bea71daa`. It is
+fresh, zero-dirty, and audit status is `ok`; the graph contains 10,635 symbols,
+102,536 edges, 33,435 resolved edges, and 69,101 unresolved edges.
 
 ## Measured simplification
 
