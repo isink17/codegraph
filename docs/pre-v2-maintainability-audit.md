@@ -169,9 +169,9 @@ unchanged; it removes 28 lines from the graph orchestration function and gives
 the file/Rust scope tables one ownership boundary. Store and indexer tests
 passed after the extraction; no behavior-changing optimization was made.
 
-The exact-head CodeGraph refresh completed at scan 41 for `763c39ed`. It is
-fresh, zero-dirty, and audit status is `ok`; the graph contains 10,637 symbols,
-102,537 edges, 33,438 resolved edges, and 69,099 unresolved edges.
+Exact-head CodeGraph freshness and audit evidence are refreshed after each
+candidate commit; the final scan ID, HEAD, and graph counts are recorded in the
+Draft PR and review handoff for that exact candidate.
 
 ## Measured simplification
 
