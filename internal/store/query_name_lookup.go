@@ -34,14 +34,14 @@ import (
 // the whole call instead of one scan per name.
 //
 // This batched cascade serves EDGE EVIDENCE (unresolved dst_names feeding
-// FindCallees and context expansion), and since P22.1 it deliberately differs
+// FindCallees and context expansion), and since the spelling-classification rule it deliberately differs
 // from the single-name cascade `lookupSymbolIDs` runs for user-typed input:
 // member-qualified spellings (see memberQualifiedName) never degrade to their
 // bare tail here, because a call site's qualifier is evidence and discarding
 // it fabricates relationships (`rows.Close` claiming every project Close).
 // User input keeps the forgiving cascade.
 //
-// P22.7 makes the split explicit in the type system. There are two contracts,
+// The language-gate rule makes the split explicit in the type system. There are two contracts,
 // and conflating them is the defect this file used to carry:
 //
 //	DISCOVERY  a user types a name and asks what the repository calls that.
@@ -146,7 +146,7 @@ func newSuffixMatcher(shorts []string) *suffixMatcher {
 		switch {
 		case memberQualifiedName(short):
 			// Member-qualified full spellings are evidence, not patterns
-			// (P22.1): their '_' and '%' bytes match literally, exactly like
+			// (spelling classification): their '_' and '%' bytes match literally, exactly like
 			// the escaped LIKE legs FindCallers runs for the same rule.
 			// Treating `config.load_config` as a wildcard would let it claim
 			// `x.config.loadXconfig` -- a fabrication the caller side refuses.
@@ -304,7 +304,7 @@ func trimLookupName(name string) string {
 
 // memberQualifiedName reports whether a destination name is member/scope-
 // qualified syntax whose qualifier is evidence: it contains a '.' or a "::"
-// and no '/'. Such a spelling must never degrade to its bare tail (P22.1) --
+// and no '/'. Such a spelling must never degrade to its bare tail (spelling classification) --
 // `rows.Close` does not spell any project symbol named Close; it spells a
 // member of `rows`. Import-path spellings (containing '/') keep the legacy
 // short-name fallback: they are package-qualified by construction and the
@@ -505,7 +505,7 @@ func (s *Store) lookupSymbolIDsByNameLanguage(ctx context.Context, repoID int64,
 		if len(remaining) == 0 {
 			break
 		}
-		// P22.9: a BARE spelling may not claim a type. The spellings are split
+		// import-scope policy: a BARE spelling may not claim a type. The spellings are split
 		// so the exclusion follows the syntax rather than the stage -- a
 		// qualifier-bearing spelling keeps every candidate it had, in both
 		// stages, because the qualifier is evidence the source itself wrote.
@@ -588,7 +588,7 @@ func (s *Store) lookupSymbolIDsByNameLanguage(ctx context.Context, repoID int64,
 	}
 
 	// Stage 4: exact name match on the short name, for names whose short name
-	// actually differs from the name itself (the pre-P12 condition).
+	// actually differs from the name itself (the pre-single-symbol query condition).
 	// Member-qualified names are excluded: equality on the bare tail is
 	// exactly the qualifier-discarding match stage 3 no longer performs.
 	//
@@ -599,7 +599,7 @@ func (s *Store) lookupSymbolIDsByNameLanguage(ctx context.Context, repoID int64,
 	// MATCHED with its qualifier intact, and this stage matched without it. A
 	// qualified spelling that really named a class was bound by qualified
 	// evidence and never reaches here, so a bare-tail match on a class is the
-	// same fabrication stage 3 stopped performing for member spellings (P22.1).
+	// same fabrication stage 3 stopped performing for member spellings (spelling classification).
 	if len(remaining) > 0 {
 		var stage4 []string
 		seenStage4 := map[string]bool{}
@@ -722,9 +722,9 @@ func assignHits(resolved map[symbolLangKey][]int64, remaining []symbolLangKey, h
 // the column is not read back at all and every row is tagged with the language
 // that was asked for. That is the common shape -- one repository, one seed
 // language -- and it keeps the statement reading exactly the columns it read
-// before P22.7.
+// before the language-gate rule.
 // `excludeTypeKinds` drops type declarations from the candidate set. It is set
-// only for bare spellings (P22.9, resolver_type_scope.go); a bare name that
+// only for bare spellings (import-scope policy, resolver_type_scope.go); a bare name that
 // really denotes a class has already been bound by the resolver and reaches the
 // answer through the destination id, so a bare-name candidate of type kind here
 // is by construction one the resolver refused.
@@ -918,7 +918,7 @@ func mergeIDsPreservingOrder(base, extra []int64) []int64 {
 // consumes these ids joins `files` again anyway -- so the observable result is
 // the same.
 //
-// P22.7 added a language predicate. `idx_symbols_repo_qname` does not carry
+// The language-gate rule added a language predicate. `idx_symbols_repo_qname` does not carry
 // `language`, so the scan is no longer index-only
 // (`SEARCH s USING INDEX idx_symbols_repo_qname (repo_id=?)`, not `USING
 // COVERING INDEX`); it was measured neutral on the 100k fixture, because the
@@ -975,7 +975,7 @@ func (s *Store) symbolIDsBySuffixScan(ctx context.Context, repoID int64, shorts,
 		folded := asciiLower(qname)
 		isType := isTypeSymbolKind(kind)
 		matcher.match(folded, func(short string) {
-			// P22.9: a BARE short reaching a type through `%.short` is the
+			// import-scope policy: a BARE short reaching a type through `%.short` is the
 			// bare-tail fabrication in its class/constructor form -- it is how
 			// `A` still claimed `A.A` after the resolver had refused it. A
 			// member-qualified spelling keeps its qualifier and its candidates.
@@ -995,7 +995,7 @@ func (s *Store) symbolIDsBySuffixScan(ctx context.Context, repoID int64, shorts,
 
 // splitBareNameLanguages partitions lookup keys by whether their spelling
 // carries a qualifier, preserving input order in both halves so statement text
-// stays a function of the input. Only the bare half is subject to P22.9's
+// stays a function of the input. Only the bare half is subject to import-scope policy
 // type-target exclusion.
 func splitBareNameLanguages(keys []symbolLangKey) (bare, qualified []symbolLangKey) {
 	for _, key := range keys {
@@ -1008,7 +1008,7 @@ func splitBareNameLanguages(keys []symbolLangKey) (bare, qualified []symbolLangK
 	return bare, qualified
 }
 
-// splitTypeScopeGatedLanguages partitions a language list into the ones P22.9
+// splitTypeScopeGatedLanguages partitions a language list into the ones import-scope policy
 // governs and the rest, preserving order so statement text stays a function of
 // the input.
 func splitTypeScopeGatedLanguages(languages []string) (gated, ungated []string) {

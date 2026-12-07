@@ -1,7 +1,7 @@
 # Pre-v2 maintainability audit census
 
-Status: in progress. This record separates inspected code from untouched code;
-it is not a completion claim.
+Status: review handoff evidence. This record separates inspected code from
+untouched code; it is not a repository-wide completion claim.
 
 ## Reviewed in current workstream
 
@@ -25,24 +25,29 @@ it is not a completion claim.
   internal naming scan and baseline changes reviewed; no public contract change.
 - `internal/parser/treesitter`: generated bindings and grammar bodies identified
   as fixture/generated material; no deletion decision made from graph absence.
+- `internal/buildevidence`, `internal/config`, `internal/constraints`,
+  `internal/diff`, `internal/doctor`, `internal/embedding`, `internal/framework`,
+  `internal/graph`, and `internal/search`: direct source/symbol review completed
+  for boundary ownership, validation, and obvious deletion candidates. No safe
+  deletion or extraction was found.
 
 ## Package coverage disposition
 
 Mechanical inventory: `go list ./...` reported 65 packages. The following
 packages were reviewed at source/symbol level in this workstream:
-`internal/cli`, `internal/graphaudit`, `internal/indexer`, `internal/mcp`,
-`internal/parser/treesitter`, `internal/query`, `internal/querybench`,
-`internal/store`, and `internal/watcher`.
+`internal/buildevidence`, `internal/cli`, `internal/config`,
+`internal/constraints`, `internal/diff`, `internal/doctor`, `internal/embedding`,
+`internal/framework`, `internal/graph`, `internal/graphaudit`, `internal/indexer`,
+`internal/mcp`, `internal/parser/treesitter`, `internal/query`,
+`internal/querybench`, `internal/search`, `internal/store`, and `internal/watcher`.
 
 The following packages were not individually reviewed for deletion or
 extraction: `cmd/codegraph`, the module root, `internal/agent`,
 `internal/appname`, `internal/audit`, `internal/audit/cmd/resolveraudit`,
-`internal/benchmark`, `internal/buildevidence`, `internal/classify`,
-`internal/compactfmt`, `internal/config`, `internal/constraints`,
-`internal/detail`, `internal/diff`, `internal/doctor`, `internal/editsafety`,
-`internal/embedding`, `internal/export`, `internal/framework`,
+`internal/benchmark`, `internal/classify`, `internal/compactfmt`,
+`internal/detail`, `internal/editsafety`, `internal/export`,
 `internal/githistory`, `internal/githistory/gittest`, `internal/gotool`,
-`internal/graph`, `internal/jvmbinary`, `internal/latency`, `internal/limits`,
+`internal/jvmbinary`, `internal/latency`, `internal/limits`,
 `internal/logging`, `internal/parser`, `internal/parser/gofixture`,
 `internal/parser/golang`, `internal/parser/heuristic`, `internal/parser/python`,
 `internal/parser/terraform`, all generated Tree-sitter grammar packages,
@@ -200,8 +205,11 @@ frozen evidence are excluded from blanket renames.
 1. Use the recorded query/index baselines for any future measured optimization;
    do not infer improvement from the current samples.
 2. Expand this census package-by-package only when a concrete defect,
-   duplication, or ownership change is identified; no broad deletion remains
-   justified by current evidence.
+   duplication, or ownership change is identified. The remaining packages are
+   explicitly not cleanup targets in this slice: parser adapters and generated
+   grammars need language-specific evidence; audit/benchmark/tool packages
+   preserve independent fixtures and workflows; and small support packages
+   have no demonstrated duplication.
 
 ## Architecture extraction
 
