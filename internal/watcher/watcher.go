@@ -332,15 +332,7 @@ func (w *Watcher) RunWithReady(ctx context.Context, repoRoot string, repoID int6
 }
 
 func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration, ready func()) error {
-	for _, c := range []*atomic.Int64{
-		&w.eventsSeen, &w.eventsIgnored, &w.eventsIgnoredDir, &w.eventsIgnoredChmod,
-		&w.flushSignals, &w.coalescedSignals, &w.flushRuns, &w.flushErrors, &w.flushNoop,
-		&w.queueExecs, &w.queueSkipped, &w.queueErrors,
-		&w.drainRuns, &w.drainPaths, &w.updateRuns, &w.updatePaths,
-		&w.profileConverges, &w.overflows, &w.transientErrors, &w.recoveries, &w.reconciles,
-	} {
-		c.Store(0)
-	}
+	w.resetStats()
 	lock, err := w.store.OpenWatcherLock(repoID)
 	if err != nil {
 		return err
@@ -353,24 +345,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 		debounce = 750 * time.Millisecond
 	}
 
-	var repoCfg config.RepoConfig
-	for attempt, delay := 0, retryBaseDelay; ; attempt++ {
-		repoCfg, err = loadRepoConfig(repoRoot)
-		if _, retry := configLoadTransient(err); !retry {
-			break
-		}
-		if attempt >= maxConfigRetries {
-			break
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		delay = nextDelay(delay)
-	}
+	repoCfg, err := loadWatcherConfig(ctx, repoRoot)
 	if err != nil {
 		return err
 	}
@@ -814,12 +789,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 				w.eventsIgnoredChmod.Add(1)
 				continue
 			}
-			rel, err := filepath.Rel(repoRoot, event.Name)
-			if err != nil {
-				w.eventsIgnored.Add(1)
-				continue
-			}
-			rel, err = platform.NativeRelativeToLogical(rel)
+			rel, err := watcherEventPath(repoRoot, event.Name)
 			if err != nil {
 				w.eventsIgnored.Add(1)
 				continue
@@ -1024,19 +994,59 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	}
 }
 
+func (w *Watcher) resetStats() {
+	for _, c := range []*atomic.Int64{
+		&w.eventsSeen, &w.eventsIgnored, &w.eventsIgnoredDir, &w.eventsIgnoredChmod,
+		&w.flushSignals, &w.coalescedSignals, &w.flushRuns, &w.flushErrors, &w.flushNoop,
+		&w.queueExecs, &w.queueSkipped, &w.queueErrors,
+		&w.drainRuns, &w.drainPaths, &w.updateRuns, &w.updatePaths,
+		&w.profileConverges, &w.overflows, &w.transientErrors, &w.recoveries, &w.reconciles,
+	} {
+		c.Store(0)
+	}
+}
+
+func loadWatcherConfig(ctx context.Context, repoRoot string) (config.RepoConfig, error) {
+	var repoCfg config.RepoConfig
+	var err error
+	for attempt, delay := 0, retryBaseDelay; ; attempt++ {
+		repoCfg, err = loadRepoConfig(repoRoot)
+		if _, retry := configLoadTransient(err); !retry || attempt >= maxConfigRetries {
+			return repoCfg, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return repoCfg, ctx.Err()
+		case <-timer.C:
+		}
+		delay = nextDelay(delay)
+	}
+}
+
 func (w *Watcher) queueDirtyPathsWithRetry(ctx context.Context, repoID int64, paths []string, reason string) error {
-	return retryQueue(ctx, fmt.Sprintf("queue %d dirty files", len(paths)), func() error {
+	return retryQueue(ctx, func() string { return fmt.Sprintf("queue %d dirty files", len(paths)) }, func() error {
 		return w.store.QueueDirtyFiles(ctx, repoID, paths, reason)
 	})
 }
 
 func (w *Watcher) queueDirtyWithRetry(ctx context.Context, repoID int64, path, reason string) error {
-	return retryQueue(ctx, fmt.Sprintf("queue dirty file %s", path), func() error {
+	return retryQueue(ctx, func() string { return fmt.Sprintf("queue dirty file %s", path) }, func() error {
 		return w.store.QueueDirtyFile(ctx, repoID, path, reason)
 	})
 }
 
-func retryQueue(ctx context.Context, description string, queue func() error) error {
+// watcherEventPath is the single native-to-logical path boundary for events.
+func watcherEventPath(repoRoot, eventPath string) (string, error) {
+	rel, err := filepath.Rel(repoRoot, eventPath)
+	if err != nil {
+		return "", err
+	}
+	return platform.NativeRelativeToLogical(rel)
+}
+
+func retryQueue(ctx context.Context, description func() string, queue func() error) error {
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -1052,7 +1062,7 @@ func retryQueue(ctx context.Context, description string, queue func() error) err
 		case <-time.After(time.Duration(attempt*50) * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("%s: %w", description, lastErr)
+	return fmt.Errorf("%s: %w", description(), lastErr)
 }
 
 // updateConverging runs one watcher update, upgrading a path-scoped run to a
