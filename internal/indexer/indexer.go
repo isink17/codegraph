@@ -908,78 +908,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 		return summary, i.failScan(ctx, scanID, summary, started, runErr)
 	}
 
-	if !pathScoped {
-		missingStarted := time.Now()
-		// Workers have joined and the walk succeeded. Compare active rows
-		// loaded for this scan with its presence facts; unchanged rows need no
-		// writes just to protect them from the deletion sweep.
-		missingPaths := make([]string, 0)
-		for rel := range existing {
-			if _, seen := seenPaths[rel]; !seen {
-				missingPaths = append(missingPaths, rel)
-			}
-		}
-		slices.Sort(missingPaths)
-		deleted, err := i.store.MarkFilesDeletedBatch(ctx, repo.ID, scanID, missingPaths)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		summary.MarkMissingMS = time.Since(missingStarted).Milliseconds()
-		summary.FilesDeleted = deleted
-	}
-	if len(missingCandidatePaths) > 0 {
-		deleted, err := i.store.MarkFilesDeletedBatch(ctx, repo.ID, scanID, missingCandidatePaths)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		summary.FilesDeleted += deleted
-	}
-
-	if summary.FilesDeleted > 0 {
-		// The purge below removes these files' symbols. Read the names they
-		// declared while the rows are still there: a deleted declaration changes
-		// uniqueness for edges in files this scan never looked at, and the only
-		// key those edges can be found by is the name.
-		//
-		// Unconditional, unlike the per-batch collection above: this is one
-		// query, and a run whose ONLY change is a deletion has no changed path
-		// to dispatch on, so without it the resolve below would be skipped
-		// entirely -- on a full index as well as on an update.
-		removed, err := i.store.PreviousSymbolNamesForDeletedInScan(ctx, repo.ID, scanID)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		for _, name := range removed {
-			changes.removedNames[name] = struct{}{}
-		}
-		// A deleted path is evidence too, and a file that declared nothing has
-		// no name to be found by. See store.DeletedPathsInScan.
-		removedPaths, err := i.store.DeletedPathsInScan(ctx, repo.ID, scanID)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		for _, path := range removedPaths {
-			changes.changedPaths[path] = struct{}{}
-		}
-		if _, err := i.store.PurgeDeletedFileGraphsForScan(ctx, repo.ID, scanID); err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-	}
-
-	// A file that leaves the import index strands every binding that saw
-	// through it, and the changed-path passes below cannot find those files --
-	// no specifier resolves to it any more, so "the files that can see the
-	// changed file" finds nobody. Deletion is the obvious case; retirement is
-	// the same event, because a retired file's `file_imports` and
-	// scope evidence went with the rest of its graph. Both are rare next to
-	// saves. See store/resolver_type_scope.go.
-	if summary.FilesDeleted > 0 || retiredFiles > 0 {
-		if err := i.store.RevalidateTypeScopeAfterDeletion(ctx, repo.ID); err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-	}
-	dependencyPaths, _ := changes.pathsAndNames()
-	if _, err := i.store.RebuildJVMTypeDependencies(ctx, repo.ID, dependencyPaths); err != nil {
+	if err := i.finalizeFilePresence(ctx, repo.ID, scanID, pathScoped, existing, seenPaths, missingCandidatePaths, retiredFiles, &summary, &changes); err != nil {
 		return summary, i.failScan(ctx, scanID, summary, started, err)
 	}
 
