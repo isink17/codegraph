@@ -177,12 +177,9 @@ func nameUsedAsMember(callSite, name string) bool {
 	if callSite == "" || name == "" {
 		return false
 	}
-	for _, accessor := range []string{".", "->", "::"} {
-		if strings.Contains(callSite, accessor+name) {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(callSite, "."+name) ||
+		strings.Contains(callSite, "->"+name) ||
+		strings.Contains(callSite, "::"+name)
 }
 
 // BuiltinCandidate reports whether dstName could be a predeclared identifier of
