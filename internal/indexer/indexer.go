@@ -928,72 +928,9 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// changed batch's introduced symbols for an incremental run.
 	// ---------------------------------------------------------------------
 	resolveStart := time.Now()
-	repoWideResolve := false
-
-	// A failed scan may have committed file hashes before relationship resolution.
-	// Unchanged bytes on the retry still need that unfinished second pass.
-	if len(changes.changedPaths) == 0 && len(changes.removedNames) == 0 && !semanticTransition && !repairGraph {
-		summary.ResolveMS = 0
-		summary.ResolveMode = "none"
-	} else if incrementalResolve && !semanticTransition {
-		// For path-scoped updates (Options.Paths) and incremental update runs, limit edge
-		// resolution to the changed files. Full index runs still do repo-wide resolution.
-		changedPaths, names := changes.pathsAndNames()
-		// Correctness: partial runs can introduce symbols that should resolve previously-unresolved
-		// edges in other files. Share own-module discovery across path and name passes.
-		var stats store.ResolveEdgesForNamesStats
-		if len(names) > 0 {
-			// OLD union NEW. A declaration arriving under a name and a
-			// declaration leaving it are the same event to the resolver -- the
-			// name's candidate population changed -- and a rename is both at
-			// once, so feeding only one side leaves half of every rename stale.
-			crossStart := time.Now()
-			stats, err = i.store.ResolveEdgesForPathsAndNames(ctx, repo.ID, changedPaths, names)
-			if err != nil {
-				return summary, i.failScan(ctx, scanID, summary, started, err)
-			}
-			summary.ResolveMode = "paths+names"
-			summary.ResolveCrossFileMS = time.Since(crossStart).Milliseconds()
-		} else {
-			if _, err := i.store.ResolveEdgesForPathsAndNames(ctx, repo.ID, changedPaths, nil); err != nil {
-				return summary, i.failScan(ctx, scanID, summary, started, err)
-			}
-			summary.ResolveMode = "paths"
-		}
-		if stats != (store.ResolveEdgesForNamesStats{}) {
-			summary.ResolveCrossFile = &stats
-			summary.ResolveCrossFileTargets = stats.TargetsSelected
-		}
-	} else {
-		// The policy markers of the stale languages commit with the edges they
-		// certify.
-		if _, resolveErr := i.store.ResolveEdgesRecordingPolicies(ctx, repo.ID, policyStale); resolveErr != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, resolveErr)
-		}
-		summary.ResolveMode = "repo"
-		repoWideResolve = true
-	}
-	// A repo-wide resolve has just decided every edge with this binary and
-	// recorded the policy in the same transaction. Any other mode decided only
-	// the changed slice; the stale languages' unchanged edges are decided again
-	// here, without parsing, in one transaction with their reference identities
-	// and marker.
-	if len(policyStale) > 0 {
-		if !repoWideResolve {
-			policyStart := time.Now()
-			err := i.store.RedecideResolverPolicies(ctx, repo.ID, policyStale)
-			if summary.ResolveMode == "none" {
-				summary.ResolveMode = "resolver_policy"
-			} else {
-				summary.ResolveMode += "+resolver_policy"
-			}
-			if err != nil {
-				return summary, i.failScan(ctx, scanID, summary, started, err)
-			}
-			summary.ResolverPolicyMS = time.Since(policyStart).Milliseconds()
-			summary.ResolveMS = time.Since(resolveStart).Milliseconds()
-		}
-		summary.ResolverPolicyLanguages = policyStale
+	repoWideResolve, err := i.resolveScanEdges(ctx, repo.ID, &changes, semanticTransition, repairGraph, incrementalResolve, policyStale, resolveStart, &summary)
+	if err != nil {
+		return summary, i.failScan(ctx, scanID, summary, started, err)
 	}
 	xlangCurrent, err = i.store.CrossLanguageLinksCurrent(ctx, repo.ID)
 	if err != nil {
