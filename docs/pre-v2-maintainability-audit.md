@@ -1,0 +1,68 @@
+# Pre-v2 maintainability audit census
+
+Status: in progress. This record separates inspected code from untouched code;
+it is not a completion claim.
+
+## Reviewed in current workstream
+
+- `internal/indexer/indexer.go`: `Indexer.runScan` is 1,211 source lines and
+  owns admission, discovery, parsing, persistence, resolution, and finalization.
+  Candidate for staged extraction; no behavior change attempted yet.
+- `internal/store/store.go`: `resolveEdgeTargets` is 961 lines and
+  `insertParsedFileGraph` is 485 lines. Both mix SQL execution with graph
+  lifecycle invariants; extraction must preserve transaction ownership and
+  resolver ordering.
+- `internal/watcher/watcher.go`: `Watcher.runWatch` is 693 lines. Startup,
+  registration, reconciliation, event coalescing, and flush recovery are
+  coupled; `markPending` failure behavior remains an explicit review item.
+- `internal/cli/app.go`: `runIndexSmoke` is 365 lines and `runClean` is 289
+  lines. CLI parsing and service orchestration need separate review before
+  extraction.
+- `internal/mcp/server.go`: dispatch and validation boundaries reviewed at
+  symbol level; public tool names, JSON fields, and error formatting are
+  compatibility-sensitive.
+- `internal/query`, `internal/querybench`, `internal/graphaudit`: phase-derived
+  internal naming scan and baseline changes reviewed; no public contract change.
+- `internal/parser/treesitter`: generated bindings and grammar bodies identified
+  as fixture/generated material; no deletion decision made from graph absence.
+
+## Measured hotspots
+
+The following source-line measurements use a deterministic declaration scan on
+the candidate branch. They are prioritization evidence, not complexity scores:
+
+| Function | File | Lines | Next action |
+| --- | --- | ---: | --- |
+| `Indexer.runScan` | `internal/indexer/indexer.go` | 1,211 | map state and extract one phase at a time |
+| `Store.resolveEdgeTargets` | `internal/store/store.go` | 961 | trace callers/callees and SQL transaction ownership |
+| `Watcher.runWatch` | `internal/watcher/watcher.go` | 693 | model startup/flush state before extraction |
+| `insertParsedFileGraph` | `internal/store/store.go` | 485 | isolate batch writers without moving transaction boundary |
+| `runIndexSmoke` | `internal/cli/app.go` | 365 | inspect duplication with index/update command path |
+| `resolveEdgesRepoWide` | `internal/store/store.go` | 350 | compare with path/name resolution paths |
+| `runClean` | `internal/cli/app.go` | 289 | inspect validation/formatting overlap |
+
+## Explicitly not reviewed yet
+
+All other handwritten production, test, tool, script, documentation, migration,
+and configuration files are not yet reviewed for deletion or extraction. This
+includes packages reported by `go list ./...` outside the reviewed list above,
+all generated Tree-sitter bindings/grammar bodies, pinned corpora, frozen
+datasets, and unrelated WIP. They remain preserved because CodeGraph coverage
+and absence of static callers are insufficient deletion evidence.
+
+## Naming scan disposition
+
+Historical phase/ticket references remain where they carry provenance, fixture
+identity, compatibility evidence, or genuine algorithm history. Candidates for
+standalone wording are handled individually. Public CLI/MCP names, JSON fields,
+persisted identifiers, migrations, parser profiles, resolver policies, and
+frozen evidence are excluded from blanket renames.
+
+## Next bounded work
+
+1. Trace `Indexer.runScan` state transitions and extract only a cohesive
+   preflight/discovery helper, with fresh/incremental parity tests.
+2. Trace `insertParsedFileGraph` callers and extract one concrete batch-writing
+   responsibility while keeping the caller-owned SQL transaction.
+3. Measure query/index benchmarks before considering allocations or SQL changes.
+4. Expand this census package-by-package before any deletion claim.
