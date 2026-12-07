@@ -85,6 +85,23 @@ on macOS arm64 (Apple M3 Pro), balanced SQLite profile, 200-file fixture:
 This is a candidate baseline, not an optimization claim. Future comparisons
 must use the same fixture, driver, profile, architecture, and benchmark command.
 
+Additional query/store baselines were sampled on the same Apple M3 Pro host
+with `-run '^$' -bench ... -benchmem -count=3 -benchtime=1x`. These are
+representative setup/cost baselines, not before/after claims because the
+benchmark harness uses one operation per process iteration:
+
+| Benchmark | Median wall time | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| `query/BenchmarkContextForTaskDefault` | 56.24 ms | 3.56 MiB | 44,136 |
+| `query/BenchmarkContextRanking` | 58.20 ms | 3.53 MiB | 44,003 |
+| `store/BenchmarkStoreFindCallers_Hub` | 2.14 ms | 40.2 KiB | 623 |
+| `store/BenchmarkStoreSearchSymbols` | 0.41 ms | 33.4 KiB | 638 |
+
+Graph analytics found high coupling primarily between large Swift and resolver
+regression fixtures, and between generated parser adapters and shared runtime
+helpers. These are expected ownership relationships and do not justify
+fixture merging, generated-code edits, or a broad parser abstraction.
+
 ## Race validation
 
 Focused race coverage for the changed import paths passed:
@@ -142,6 +159,13 @@ all generated Tree-sitter bindings/grammar bodies, pinned corpora, frozen
 datasets, and unrelated WIP. They remain preserved because CodeGraph coverage
 and absence of static callers are insufficient deletion evidence.
 
+This remaining disposition is intentional for this phase: no deletion, public
+surface change, or ownership extraction is proposed for these packages. They
+are either small boundary packages covered by the full suite, generated or
+fixture material, or tooling with independent workflow semantics. A future
+focused change must review its exact package and callers before editing; this
+census does not convert mechanical inventory into approval for cleanup.
+
 ## Reproducible tracked-file classification
 
 The current tracked-tree scan classifies 1,220 files as follows:
@@ -173,8 +197,11 @@ frozen evidence are excluded from blanket renames.
 
 ## Next bounded work
 
-1. Measure query/index benchmarks before considering allocations or SQL changes.
-2. Expand this census package-by-package before any deletion claim.
+1. Use the recorded query/index baselines for any future measured optimization;
+   do not infer improvement from the current samples.
+2. Expand this census package-by-package only when a concrete defect,
+   duplication, or ownership change is identified; no broad deletion remains
+   justified by current evidence.
 
 ## Architecture extraction
 
