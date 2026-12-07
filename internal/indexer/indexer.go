@@ -287,20 +287,16 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	if err != nil {
 		return store.ScanSummary{}, err
 	}
+	indexedLanguages, err := i.store.IndexedLanguages(ctx, repo.ID)
+	if err != nil {
+		return store.ScanSummary{}, err
+	}
 	if repairGraph || !pathScoped && (scanKind != "update" || !xlangCurrent) {
-		indexedLanguages, err := i.store.IndexedLanguages(ctx, repo.ID)
-		if err != nil {
-			return store.ScanSummary{}, err
-		}
 		semanticCompatibilityAffected = func(language string) bool {
 			_, exists := indexedLanguages[language]
 			_, pending := pendingLanguages[language]
 			return exists || pending
 		}
-	}
-	indexedLanguages, err := i.store.IndexedLanguages(ctx, repo.ID)
-	if err != nil {
-		return store.ScanSummary{}, err
 	}
 	semanticStale, err := i.store.PlanParserSemanticEpochs(ctx, repo.ID, semanticEpochs, semanticCompatibilityAffected)
 	if err != nil {

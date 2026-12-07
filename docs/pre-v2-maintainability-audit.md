@@ -126,3 +126,23 @@ frozen evidence are excluded from blanket renames.
    responsibility while keeping the caller-owned SQL transaction.
 3. Measure query/index benchmarks before considering allocations or SQL changes.
 4. Expand this census package-by-package before any deletion claim.
+
+## Measured simplification
+
+`Indexer.runScan` previously loaded `IndexedLanguages` once inside semantic
+compatibility planning and again before planning stale semantic epochs. The
+first result was captured by a closure, so the second query was redundant on
+repair/full-compatibility paths. The current candidate loads it once before
+both consumers.
+
+Identical benchmark command, fixture, driver, profile, and Apple M3 Pro host
+were used on the immediate parent and candidate (`-count=5 -benchtime=10x`):
+
+| Candidate | p50 of five runs | range | allocations |
+| --- | ---: | ---: | ---: |
+| parent | 26.33 ms | 26.17–28.83 ms | 31,741–31,744 |
+| current | 26.12 ms | 25.95–26.66 ms | 31,726–31,731 |
+
+The reduction is small and within ordinary local variance; it is recorded as
+one fewer DB read and roughly 14 fewer allocations per benchmark operation,
+not as a broad performance claim. Focused indexer tests passed before commit.
