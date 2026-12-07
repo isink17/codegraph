@@ -144,10 +144,8 @@ frozen evidence are excluded from blanket renames.
 
 ## Next bounded work
 
-1. Trace `Store.resolveEdgeTargets` callers and SQL ordering before considering
-   any resolver extraction; preserve ambiguity refusal and evidence provenance.
-2. Measure query/index benchmarks before considering allocations or SQL changes.
-3. Expand this census package-by-package before any deletion claim.
+1. Measure query/index benchmarks before considering allocations or SQL changes.
+2. Expand this census package-by-package before any deletion claim.
 
 ## Architecture extraction
 
@@ -157,6 +155,12 @@ module discovery plus their persisted fingerprint comparisons to
 returns plain metadata; `runScan` still owns candidate expansion, semantic
 profile admission, and all scan writes. The indexer package passed 1,897 tests
 after extraction.
+
+`Store.resolveEdgeTargets` now delegates only the final temporary-table batch
+insert and atomic destination/provenance update to `persistEdgeResolutions`.
+Candidate lookup, language vetoes, ambiguity accounting, and caller-owned
+transaction commit remain in the resolver. Resolver-focused tests (753) and the
+full store package (3,288) passed after extraction.
 
 `insertParsedFileGraph` now delegates file identity and Rust lexical-scope
 fact persistence to `insertParsedFileScopeEvidence`. The extraction keeps the
