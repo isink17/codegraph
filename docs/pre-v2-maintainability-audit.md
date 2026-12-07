@@ -144,14 +144,19 @@ frozen evidence are excluded from blanket renames.
 
 ## Next bounded work
 
-1. Trace `Indexer.runScan` state transitions and extract only a cohesive
-   preflight/discovery helper, with fresh/incremental parity tests.
-2. Trace `Store.resolveEdgeTargets` callers and SQL ordering before considering
+1. Trace `Store.resolveEdgeTargets` callers and SQL ordering before considering
    any resolver extraction; preserve ambiguity refusal and evidence provenance.
-3. Measure query/index benchmarks before considering allocations or SQL changes.
-4. Expand this census package-by-package before any deletion claim.
+2. Measure query/index benchmarks before considering allocations or SQL changes.
+3. Expand this census package-by-package before any deletion claim.
 
 ## Architecture extraction
+
+`Indexer.runScan` now delegates repository-level Composer, SwiftPM, and Go
+module discovery plus their persisted fingerprint comparisons to
+`discoverScanRepositoryMetadata`. The helper preserves discovery/read order and
+returns plain metadata; `runScan` still owns candidate expansion, semantic
+profile admission, and all scan writes. The indexer package passed 1,897 tests
+after extraction.
 
 `insertParsedFileGraph` now delegates file identity and Rust lexical-scope
 fact persistence to `insertParsedFileScopeEvidence`. The extraction keeps the
