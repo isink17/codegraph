@@ -162,6 +162,11 @@ Candidate lookup, language vetoes, ambiguity accounting, and caller-owned
 transaction commit remain in the resolver. Resolver-focused tests (753) and the
 full store package (3,288) passed after extraction.
 
+Resolver lookup batches now sort set-derived names before SQL calls. This
+removes map-iteration order from candidate selection inputs without changing
+candidate membership; `TestSetToSliceIsSorted` and batch-order regression tests
+passed.
+
 `insertParsedFileGraph` now delegates file identity and Rust lexical-scope
 fact persistence to `insertParsedFileScopeEvidence`. The extraction keeps the
 caller-owned `*sql.Tx`, insertion order, batching, and error propagation
