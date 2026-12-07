@@ -236,7 +236,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	candidateLanguages := languagesForCandidatePaths(opts.RepoRoot, candidatePaths, opts.Include, opts.Exclude, i.registry)
 
 	// ------------------------------------------------------------------
-	// Parser-profile safety (P22.29).
+	// Parser-profile safety.
 	//
 	// Deliberately before BeginScan: a refused downgrade must leave the
 	// database byte-identical, and the cheapest way to guarantee that is to
@@ -639,7 +639,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	replaceBatch := make([]store.ReplaceFileGraphInput, 0, replaceBatchSize)
 	changedPathSet := make(map[string]struct{}, 64)
 	changedSymbolNameSet := make(map[string]struct{}, 256)
-	// Names the repository STOPS declaring in this run (P22.12). Uniqueness is a
+	// Names the repository STOPS declaring in this run. Uniqueness is a
 	// repo-wide property, so removing a declaration can make an edge in an
 	// untouched file decidable, exactly as adding one can make it undecidable.
 	// The new parse cannot mention a vanished name, so it is read off the store
@@ -1198,7 +1198,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	}
 	// Cross-language edges are a complete derived set. Any parser graph
 	// replacement, retirement, or deletion clears the durable currentness marker
-	// in the same store transaction; an absent marker also covers pre-P22.37
+	// in the same store transaction; an absent marker also covers legacy
 	// databases and incomplete prior scans.
 	if repairGraph || !xlangCurrent || len(changedPathSet) > 0 || pathScoped {
 		var resolveErr error
@@ -1214,7 +1214,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 			return summary, i.failScan(ctx, scanID, summary, started, resolveErr)
 		}
 	}
-	// Test links: one canonical repo-wide pass (P22.2). Unlike edge resolution
+	// Test links use one canonical repo-wide pass. Unlike edge resolution
 	// it is not scoped to the changed batch, because the canonical pass is what
 	// guarantees full-index/update parity (a candidate added or deleted outside
 	// the batch can change a binding anywhere), and it costs O(test_links) in a
@@ -1236,8 +1236,8 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 		if len(changedPathSet) == 0 && len(removedSymbolNameSet) == 0 && !repoWideResolve {
 			// Edge resolution did not run; the timings above are the test-link
 			// pass alone, and the mode should say so instead of "none". The
-			// removed-name condition matches the dispatch above: since P22.12 a
-			// deletion-only run DOES resolve, and reporting `test_links` there
+			// removed-name condition matches the dispatch above: a deletion-only
+			// run DOES resolve, and reporting `test_links` there
 			// would deny work that happened.
 			if summary.ResolveMode == "resolver_policy" {
 				summary.ResolveMode += "+test_links"
