@@ -321,12 +321,12 @@ func Run(ctx context.Context, s *store.Store, opts Options) (*Report, error) {
 		Findings:      []Finding{},
 	}
 
-	const preP4Reason = "database predates migration 019; edges carry no resolution metadata to check"
+	const legacyResolutionReason = "database predates migration 019; edges carry no resolution metadata to check"
 
 	for _, spec := range edgeCheckCatalogue {
 		result, err := s.RunEdgeAuditCheck(ctx, opts.RepoID, spec.check, caps, exampleLimit)
 		if errors.Is(err, store.ErrAuditCheckUnsupported) {
-			report.SkippedChecks = append(report.SkippedChecks, SkippedCheck{Code: spec.code, Reason: preP4Reason})
+			report.SkippedChecks = append(report.SkippedChecks, SkippedCheck{Code: spec.code, Reason: legacyResolutionReason})
 			continue
 		}
 		if err != nil {
