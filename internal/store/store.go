@@ -6635,6 +6635,12 @@ type resolveEdgeTargetsOutcome struct {
 	rustStats          RustResolutionStats
 }
 
+type edgeResolution struct {
+	edgeID   int64
+	dstID    int64
+	strategy string
+}
+
 // binderFallback decides which evidence level a dst_name may fall back to when
 // its exact qualified lookup finds nothing, and returns the lookup value plus
 // the symbols column it must be matched against ("" means no safe fallback --
@@ -7433,17 +7439,6 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	facts.cppNamespaceTargets, facts.cppCallerNamespaces = cppNamespaceTargets, cppCallerNamespaces
 	facts.bareLevel, facts.testFileIDs = bareLevel, testFileIDs
 
-	type edgeResolution struct {
-		edgeID int64
-		dstID  int64
-		// strategy names the evidence level that actually bound this edge, so
-		// the UPDATE below can persist it alongside dst_symbol_id. The binder
-		// has five: the Go package-scoped bare pass (P22.6), the qualified-name
-		// lookup, the dot_tail2/dot_tail3 member fallbacks, and the bare-name
-		// lookup (binderFallback picks which one a dst_name may consult).
-		// binderStrategies is the registered set.
-		strategy string
-	}
 	resolutions := make([]edgeResolution, 0, len(targets))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -7589,68 +7584,8 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		return outcome, nil
 	}
 
-	// `strategy_rank` is the row's index into binderStrategies. The strategy and
-	// confidence strings stay out of the temp table entirely; the single UPDATE
-	// below decodes the rank back into them with a CASE. That keeps the per-row
-	// payload at the two bound ids it was before provenance existed, plus one
-	// small integer written as statement text.
-	//
-	// Recreated rather than reused: the shape of this table changed once
-	// already, and a survivor from an older definition would fail the INSERT on
-	// a column count instead of being repaired. Matches how every other resolver
-	// temp table in this file is set up.
-	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_edge_resolution`); err != nil {
-		_ = tx.Rollback()
-		return outcome, err
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE tmp_edge_resolution(edge_id INTEGER PRIMARY KEY, dst_symbol_id INTEGER NOT NULL, strategy_rank INTEGER NOT NULL)`); err != nil {
-		_ = tx.Rollback()
-		return outcome, err
-	}
-
-	// One pass over `resolutions`, chunked to stay under SQLite's default
-	// variable limit (999). Each row still binds exactly two values -- its rank
-	// is interpolated into the VALUES list rather than bound -- so the chunk
-	// size is unchanged from before provenance existed.
-	const maxPairsPerInsert = 400
-	for start := 0; start < len(resolutions); start += maxPairsPerInsert {
-		end := min(start+maxPairsPerInsert, len(resolutions))
-		chunk := resolutions[start:end]
-		var b strings.Builder
-		b.WriteString(`INSERT INTO tmp_edge_resolution(edge_id, dst_symbol_id, strategy_rank) VALUES `)
-		args := make([]any, 0, len(chunk)*2)
-		for i, r := range chunk {
-			if i > 0 {
-				b.WriteString(",")
-			}
-			// The rank goes into the statement text, not the bound values: it is
-			// a small compile-time-derived integer, and binding it would widen
-			// every row's argument payload for no gain.
-			b.WriteString("(?,?,")
-			b.WriteString(binderStrategyRankLiteral(r.strategy))
-			b.WriteString(")")
-			args = append(args, r.edgeID, r.dstID)
-		}
-		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
-			_ = tx.Rollback()
-			return outcome, err
-		}
-	}
-
-	// One statement writes the destination and the explanation together, so a
-	// bound edge can never be left unexplained -- the strategy_rank is decoded
-	// back into its strings by binderSetResolvedSQL.
-	updateRes, err := tx.ExecContext(ctx, `
-		UPDATE edges
-		`+binderSetResolvedSQL()+`
-		FROM tmp_edge_resolution t
-		WHERE t.edge_id = edges.id
-	`)
+	updateRes, err := persistEdgeResolutions(ctx, tx, resolutions)
 	if err != nil {
-		_ = tx.Rollback()
-		return outcome, err
-	}
-	if _, err := tx.ExecContext(ctx, `DROP TABLE tmp_edge_resolution`); err != nil {
 		_ = tx.Rollback()
 		return outcome, err
 	}
@@ -7667,6 +7602,51 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		outcome.resolved += int(n)
 	}
 	return outcome, nil
+}
+
+// persistEdgeResolutions atomically writes resolver destinations and provenance
+// through the caller-owned transaction. Candidate selection stays separate so
+// language vetoes and ambiguity accounting cannot be changed by persistence.
+func persistEdgeResolutions(ctx context.Context, tx *sql.Tx, resolutions []edgeResolution) (sql.Result, error) {
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_edge_resolution`); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE tmp_edge_resolution(edge_id INTEGER PRIMARY KEY, dst_symbol_id INTEGER NOT NULL, strategy_rank INTEGER NOT NULL)`); err != nil {
+		return nil, err
+	}
+	const maxPairsPerInsert = 400
+	for start := 0; start < len(resolutions); start += maxPairsPerInsert {
+		end := min(start+maxPairsPerInsert, len(resolutions))
+		chunk := resolutions[start:end]
+		var b strings.Builder
+		b.WriteString(`INSERT INTO tmp_edge_resolution(edge_id, dst_symbol_id, strategy_rank) VALUES `)
+		args := make([]any, 0, len(chunk)*2)
+		for i, resolution := range chunk {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString("(?,?,")
+			b.WriteString(binderStrategyRankLiteral(resolution.strategy))
+			b.WriteString(")")
+			args = append(args, resolution.edgeID, resolution.dstID)
+		}
+		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
+			return nil, err
+		}
+	}
+	updateRes, err := tx.ExecContext(ctx, `
+		UPDATE edges
+		`+binderSetResolvedSQL()+`
+		FROM tmp_edge_resolution t
+		WHERE t.edge_id = edges.id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE tmp_edge_resolution`); err != nil {
+		return nil, err
+	}
+	return updateRes, nil
 }
 
 // resolveSymbolsByQualifiedNames returns qualified-name candidate groups keyed
