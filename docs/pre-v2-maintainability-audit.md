@@ -89,6 +89,27 @@ all generated Tree-sitter bindings/grammar bodies, pinned corpora, frozen
 datasets, and unrelated WIP. They remain preserved because CodeGraph coverage
 and absence of static callers are insufficient deletion evidence.
 
+## Reproducible tracked-file classification
+
+The current tracked-tree scan classifies 1,220 files as follows:
+
+| Classification | Files |
+| --- | ---: |
+| handwritten source or script | 365 |
+| handwritten test | 558 |
+| fixture or held-out material | 145 |
+| generated parser material | 23 |
+| configuration, documentation, or manifest | 99 |
+| other tracked | 30 |
+
+The repository currently exposes 65 Go packages. Phase/ticket-like references
+occur in 189 tracked files; this includes provenance and historical research.
+The largest tracked Go files are `internal/store/store.go` (431,886 bytes),
+`internal/store/swift_scope_test.go` (372,387),
+`internal/store/swift_super_scope_test.go` (145,470), and
+`internal/indexer/incremental_parity_test.go` (104,979). These are audit
+priorities, not deletion targets.
+
 ## Naming scan disposition
 
 Historical phase/ticket references remain where they carry provenance, fixture
