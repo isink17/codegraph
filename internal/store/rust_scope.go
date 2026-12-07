@@ -31,6 +31,77 @@ type rustScopeModule struct {
 	inline                            bool
 }
 
+type rustModuleGraph struct {
+	moduleFiles   map[string][]int64
+	inlineModules map[string]bool
+	rootOfFile    map[int64]string
+	fileByPath    map[string]int64
+}
+
+func buildRustModuleGraph(files map[int64]rustScopeFile, decls []rustScopeModule, rootPath func(string) string) rustModuleGraph {
+	graph := rustModuleGraph{
+		moduleFiles:   map[string][]int64{},
+		inlineModules: map[string]bool{},
+		rootOfFile:    map[int64]string{},
+		fileByPath:    make(map[string]int64, len(files)),
+	}
+	for _, f := range files {
+		if root := rootPath(f.path); root != "" {
+			graph.rootOfFile[f.id] = root
+			graph.moduleFiles[root+"\x00crate"] = append(graph.moduleFiles[root+"\x00crate"], f.id)
+		}
+	}
+	for id, f := range files {
+		graph.fileByPath[f.path] = id
+	}
+
+	inlineDecls := map[rustValueKey]bool{}
+	for _, m := range decls {
+		if m.inline {
+			inlineDecls[rustValueKey{file: m.file, owner: m.owner, name: m.name}] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, m := range decls {
+			root := graph.rootOfFile[m.file]
+			if root == "" {
+				continue
+			}
+			key := root + "\x00" + m.owner + "::" + m.name
+			if m.inline {
+				if len(graph.moduleFiles[key]) == 0 {
+					graph.moduleFiles[key] = []int64{m.file}
+					graph.inlineModules[key] = true
+					changed = true
+				}
+				continue
+			}
+			stem, ok := rustExternalModuleStem(m, files[m.file], inlineDecls)
+			if !ok {
+				continue
+			}
+			matches := []int64{}
+			for _, candidate := range [2]string{stem + ".rs", stem + "/mod.rs"} {
+				if id, ok := graph.fileByPath[candidate]; ok {
+					matches = append(matches, id)
+				}
+			}
+			if len(matches) != 1 || len(graph.moduleFiles[key]) != 0 {
+				continue
+			}
+			graph.moduleFiles[key] = matches
+			if prior := graph.rootOfFile[matches[0]]; prior != "" && prior != root {
+				graph.rootOfFile[matches[0]] = ""
+			} else {
+				graph.rootOfFile[matches[0]] = root
+			}
+			changed = true
+		}
+	}
+	return graph
+}
+
 // rustExternalModuleStem is the source stem rustc reads for an out-of-line
 // `mod name;`: the declaring file's module directory (external_path), one
 // directory per inline module around the declaration, then the name. It is
@@ -577,21 +648,6 @@ func resolveRustModuleScopeWithStats(ctx context.Context, tx *sql.Tx, repoID int
 	// there. The persisted crate_root deliberately seeds nothing -- it is a
 	// cache of a previous recomputation, and letting it seed membership would
 	// let it prove itself after the `mod` declaration behind it disappeared.
-	moduleFiles := map[string][]int64{}
-	// inlineModules marks the moduleFiles keys of inline `mod x { .. }`
-	// blocks, whose one member is the file that declares them.
-	inlineModules := map[string]bool{}
-	rootOfFile := map[int64]string{}
-	for _, f := range files {
-		if root := rootPath(f.path); root != "" {
-			rootOfFile[f.id] = root
-			moduleFiles[root+"\x00crate"] = append(moduleFiles[root+"\x00crate"], f.id)
-		}
-	}
-	fileByPath := make(map[string]int64, len(files))
-	for id, f := range files {
-		fileByPath[f.path] = id
-	}
 	decls := []rustScopeModule{}
 	if err := sqliteBatchedQuery(ctx, tx,
 		`SELECT m.file_id,m.owner_module,m.module_name,m.external_path,m.is_inline,m.visibility FROM rust_module_evidence m JOIN files f ON f.id=m.file_id JOIN file_scope_evidence e ON e.file_id=f.id AND e.repo_id=f.repo_id WHERE m.repo_id=?`,
@@ -608,53 +664,9 @@ func resolveRustModuleScopeWithStats(ctx context.Context, tx *sql.Tx, repoID int
 		}); err != nil {
 		return nil, err
 	}
-	inlineDecls := map[rustValueKey]bool{}
-	for _, m := range decls {
-		if m.inline {
-			inlineDecls[rustValueKey{file: m.file, owner: m.owner, name: m.name}] = true
-		}
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, m := range decls {
-			root := rootOfFile[m.file]
-			if root == "" {
-				continue
-			}
-			key := root + "\x00" + m.owner + "::" + m.name
-			if m.inline {
-				if len(moduleFiles[key]) == 0 {
-					moduleFiles[key] = []int64{m.file}
-					inlineModules[key] = true
-					changed = true
-				}
-				continue
-			}
-			// The stem joins the declaring file's stored path, so both spellings
-			// Rust accepts are compared to files.path bytes exactly: a '/' is the
-			// only separator and a backslash is filename data, so no suffix or
-			// separator folding may enter here.
-			stem, ok := rustExternalModuleStem(m, files[m.file], inlineDecls)
-			if !ok {
-				continue
-			}
-			matches := []int64{}
-			for _, candidate := range [2]string{stem + ".rs", stem + "/mod.rs"} {
-				if id, ok := fileByPath[candidate]; ok {
-					matches = append(matches, id)
-				}
-			}
-			if len(matches) == 1 && len(moduleFiles[key]) == 0 {
-				moduleFiles[key] = matches
-				if prior := rootOfFile[matches[0]]; prior != "" && prior != root {
-					rootOfFile[matches[0]] = "" // incompatible crate memberships
-				} else {
-					rootOfFile[matches[0]] = root
-				}
-				changed = true
-			}
-		}
-	}
+	moduleGraph := buildRustModuleGraph(files, decls, rootPath)
+	moduleFiles, inlineModules := moduleGraph.moduleFiles, moduleGraph.inlineModules
+	rootOfFile := moduleGraph.rootOfFile
 	moduleProven := func(root, module string) bool {
 		if root == "" {
 			return false
