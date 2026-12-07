@@ -8,7 +8,7 @@ func TestShouldSkipDirRegression(t *testing.T) {
 	// Hardcoded skips: .git, node_modules, .next, .nuxt, .svelte-kit, .turbo, .pnpm-store, .yarn, .parcel-cache
 	// These directories are skipped by filepath.WalkDir early and cannot be bypassed
 	// by adding !pattern to .codegraphignore.
-	excludes := []string{"node_modules/**", "dist/**", ".next/**", "build/**"}
+	excludes := []string{"node_modules/**", "dist/**", ".next/**", "build/**", "tmp/**"}
 
 	tests := []struct {
 		rel  string
@@ -18,6 +18,7 @@ func TestShouldSkipDirRegression(t *testing.T) {
 		{"node_modules", true}, // Hardcoded skip
 		{".next", true},        // Hardcoded skip
 		{"dist", true},         // Config-default exclude
+		{"tmp", true},          // Project-local temporary artifacts
 	}
 
 	for _, tt := range tests {
