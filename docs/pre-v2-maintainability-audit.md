@@ -70,6 +70,16 @@ in indexer and store. The output showed the existing large SQLite fixture path
 recorded as incomplete/known evidence, not PASS and not attributed to the
 mechanical extraction.
 
+## Watcher pending-marker review
+
+`Watcher.runWatch`'s `markPending` path was reviewed as requested. No concrete
+defect was demonstrated: startup writes the marker synchronously and returns
+non-transient errors; transient startup failures enter recovery; degradation
+marks best-effort while the health lock keeps the watcher unverified until a
+successful reconciliation. The existing behavior is retained because adding a
+second retry loop would duplicate recovery timing and could change cancellation
+or lock semantics without a failing case.
+
 ## Explicitly not reviewed yet
 
 All other handwritten production, test, tool, script, documentation, migration,
