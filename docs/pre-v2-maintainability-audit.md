@@ -202,6 +202,9 @@ substring checks. The change removes one per-call slice construction at the
 hot helper; classify tests (95) passed. This is a source-level allocation
 reduction, not a broad runtime benchmark claim.
 
+The cumulative candidate passed the full local suite after this cleanup:
+`go test ./...` reported 8,150 tests across 65 packages.
+
 `insertParsedFileGraph` now delegates file identity and Rust lexical-scope
 fact persistence to `insertParsedFileScopeEvidence`. The extraction keeps the
 caller-owned `*sql.Tx`, insertion order, batching, and error propagation
