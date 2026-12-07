@@ -52,7 +52,7 @@ const (
 	contextFanoutMax = 200
 )
 
-// neighborQuery is QueryContext with the statement counter P19's regression
+// neighborQuery is QueryContext with the statement counter regression
 // test reads. Every database round trip the batched neighbour pipeline makes
 // goes through it, including the shared name cascade.
 func (s *Store) neighborQuery(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
@@ -72,7 +72,7 @@ func (q neighborQuerier) QueryContext(ctx context.Context, query string, args ..
 // contextNeighborStatements returns how many statements the batched
 // context-neighbour pipeline has issued on this store, and
 // resetContextNeighborStatements zeroes it. Both exist for the regression test
-// that pins P19's central claim -- neighbour work is chunk-driven, not
+// that pins neighbor-expansion invariant -- neighbour work is chunk-driven, not
 // seed-driven -- and are unexported because nothing outside this package has
 // any business reading a statement counter.
 func (s *Store) contextNeighborStatements() int64      { return s.neighborStmts.Load() }
@@ -211,7 +211,7 @@ type idPair struct {
 }
 
 // namePair is a (seed index, destination name) association carrying the
-// bare-name scope policy for that spelling: P22.6's for Go, P22.13's for C and
+// bare-name scope policy for that spelling: Go package scope, C file scope for C and
 // C++.
 //
 // Three states:
@@ -231,14 +231,14 @@ type idPair struct {
 // sentinel: "unnameable by a bare call" and "ungated" are different answers,
 // and collapsing them would drop every non-Go caller of a Go method seed.
 //
-// `language` is the seed's own persisted language (P22.7) and gates the leg
+// `language` is the seed's own persisted language (language-gate rule) and gates the leg
 // independently of `gated`: a spelling written in another language does not
 // name this seed, whatever its syntax. An empty language means the seed has no
 // symbol row to read one from, and then the leg keeps the evidence it had --
 // a language CodeGraph does not know is not a language it may invent.
 //
-// Since P22.7 the middle state (gated, scope == "") can match no writer at all,
-// because the non-Go escape it used to preserve is exactly the class P22.7
+// Since the language-gate rule the middle state (gated, scope == "") can match no writer at all,
+// because the non-Go escape it used to preserve is exactly the class language gate
 // removed. expandContextCallers therefore stops emitting that leg, and the bool
 // survives only to distinguish "no package requirement" from "this package".
 type namePair struct {
@@ -419,7 +419,7 @@ func callerCandidateSQL(legs candidateLegs) (string, int) {
 		// Two rules decide which writer may claim a seed by name, and one
 		// correlated lookup of the writer decides both.
 		//
-		// nm.lang is the seed's own persisted language (P22.7): a writer in
+		// nm.lang is the seed's own persisted language (language-gate rule): a writer in
 		// another language did not name this seed. It is '' only for a seed
 		// CodeGraph could not identify, and then the leg keeps the evidence it
 		// had -- a language we do not know is not one we may invent. That is
@@ -428,13 +428,13 @@ func callerCandidateSQL(legs candidateLegs) (string, int) {
 		//
 		// nm.gated is 1 only for a bare spelling against a scope-gated seed (see
 		// goBareTargetSeedScope): a Go one, where the extra requirement is
-		// P22.6's -- the writer lives in the seed's own package -- or a C/C++
-		// one, where P22.13's is that the writer lives in the seed's own file.
+		// package-scope policy's -- the writer lives in the seed's own package -- or a C/C++
+		// one, where file-scope policy's is that the writer lives in the seed's own file.
 		// nm.lang is the seed's language in both cases, and the key expression
 		// is bareScopeKey, so the two rules cannot be given different keys here
 		// than the resolver gives them. There is deliberately no
-		// `src.language <> 'go'` escape any more: before P22.7 that disjunct let
-		// non-Go writers through, and P22.7's whole point is that they were
+		// `src.language <> 'go'` escape any more: before the language-gate rule that disjunct let
+		// non-Go writers through, and the language-gate invariant's purpose is that they were
 		// never really callers. A gated leg with an empty scope can match nobody
 		// at all and is not emitted (expandContextCallers).
 		//
@@ -492,8 +492,8 @@ type neighborWork struct {
 }
 
 // Bound variables per evidence row, by leg. An id row binds (idx, id); a name
-// row binds (idx, dname, gated, scope) since P22.6 added the package-scope
-// policy columns, plus (lang) since P22.7 added the language gate.
+// row binds (idx, dname, gated, scope) since the package-scope policy added the
+// policy columns, plus (lang) since The language-gate rule added the language gate.
 // splitNeighborWork budgets in variables rather than rows precisely because the
 // legs no longer cost the same.
 //
@@ -501,7 +501,7 @@ type neighborWork struct {
 // contextStatementVarBudget = 700 a statement now holds 140 name rows rather
 // than 175, so a seed with very large suffix evidence is split across ~25% more
 // page statements. The statement count is still driven by evidence volume
-// rather than by seed count, which is the invariant P19 pinned, and P22.7 also
+// rather than by seed count, which is the neighbor-expansion invariant, and The language-gate rule also
 // stops emitting the leg for seeds no writer can name.
 const (
 	neighborIDVars   = 2
@@ -754,7 +754,7 @@ func (s *Store) pageNeighborChunk(
 // partitionedNeighborPageSQL is symbolPageSQL's per-seed twin.
 //
 // The page is taken with ROW_NUMBER() inside the same statement rather than by
-// slicing in Go, for the reason P12 gave for the single-symbol query: a hub
+// slicing in Go, for the reason the single-symbol query uses: a hub
 // with thousands of callers must not turn into thousands of graph.Symbol
 // values just to return ten of them. SQLite still has to order each partition,
 // exactly as the LIMIT in symbolPageSQL makes it order the single candidate

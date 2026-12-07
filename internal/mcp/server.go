@@ -967,7 +967,7 @@ func (s *Server) impactRadiusData(ctx context.Context, raw json.RawMessage) (map
 	if err != nil {
 		return nil, err
 	}
-	// An omitted limit keeps the pre-P18 shape as far as the ceiling allows:
+	// An omitted limit keeps the established shape as far as the ceiling allows:
 	// the impact set is a document about one change, not a browsing page, so
 	// its default is the maximum rather than DefaultPage.
 	if req.Limit == 0 {
@@ -1549,8 +1549,8 @@ func validateArgumentBounds(name string, args map[string]any, level detail.Level
 	}
 	// max_files and max_symbols widen the candidate set context_for_task ranks.
 	// Only the upper bound is added here: their 0-means-default and
-	// negative-means-default behaviour is P14's, and the cursor fingerprint
-	// depends on it.
+	// negative-means-default behavior is part of the compatibility contract, and
+	// the cursor fingerprint depends on it.
 	for _, key := range []string{"max_files", "max_symbols"} {
 		if n, ok := intArg(key); ok && n > int64(limits.MaxContextSelection) {
 			return fmt.Errorf("argument %q must be at most %d", key, limits.MaxContextSelection)

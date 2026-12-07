@@ -18,6 +18,7 @@ func TestShouldSkipDirRegression(t *testing.T) {
 		{"node_modules", true}, // Hardcoded skip
 		{".next", true},        // Hardcoded skip
 		{"dist", true},         // Config-default exclude
+		{"tmp", false},         // Only repository-local .codegraphignore excludes this
 	}
 
 	for _, tt := range tests {

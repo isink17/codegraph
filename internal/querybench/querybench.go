@@ -31,8 +31,8 @@ const Schema = "codegraph.query_bench/v1"
 const (
 	DefaultRuns   = 20
 	DefaultWarmup = 3
-	// DefaultBudgetMS is the P12 latency target for a warm, bounded local
-	// graph query. It is a reporting threshold, not an enforced limit: a
+	// DefaultBudgetMS is the latency target for a warm, bounded local graph
+	// query. It is a reporting threshold, not an enforced limit: a
 	// scenario over budget is still measured and still reported.
 	DefaultBudgetMS = 50.0
 )

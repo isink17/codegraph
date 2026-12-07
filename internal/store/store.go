@@ -199,7 +199,7 @@ type Store struct {
 	cleanupOnce    sync.Once
 	cleanupErr     error
 	// neighborStmts counts the statements the batched context-neighbour
-	// pipeline issues. The number is the load-bearing property of P19 -- it must
+	// pipeline issues. The number is the load-bearing property of the neighbor expansion invariant -- it must
 	// not grow with the seed count -- and wall-clock cannot prove that, so the
 	// regression test reads this instead. One atomic add per database round
 	// trip.
@@ -325,7 +325,7 @@ type ScanSummary struct {
 	ResolveTestLinksMS    int64 `json:"resolve_test_links_ms,omitempty"`
 	ResolveTestLinksBound int   `json:"resolve_test_links_bound,omitempty"`
 	// ResolveTestLinksFileBound counts rows whose file-level target was set from
-	// the test file's conventional production sibling (P22.2) -- rows related to
+	// the test file's conventional production sibling (test-link ownership rule) -- rows related to
 	// a file with the exact symbol unknown.
 	ResolveTestLinksFileBound int   `json:"resolve_test_links_file_bound,omitempty"`
 	DurationMS                int64 `json:"duration_ms"`
@@ -2241,7 +2241,7 @@ func (s *Store) TouchFilesMetadataBatch(ctx context.Context, repoID, scanID int6
 // counter is not involved.
 //
 // `parser_profile` and `parser_call_edges` are cleared for the same reason.
-// P22.29 provenance answers "which parser produced this file's persisted
+// parser provenance answers "which parser produced this file's persisted
 // evidence"; a file that now holds none must not keep pinning its language to
 // the profile of a parse whose output no longer exists.
 //
@@ -3059,51 +3059,11 @@ func insertParsedFileGraph(
 		}
 	}
 
-	if len(parsed.Imports) > 0 {
-		importArgs := make([]any, 0, min(len(parsed.Imports), sqliteImportValuesBatchRows)*3)
-		for _, imp := range parsed.Imports {
-			importArgs = append(importArgs, repoID, fileID, imp)
-			if len(importArgs) >= sqliteImportValuesBatchRows*3 {
-				if err := execImportsInsert(ctx, tx, importArgs, stats); err != nil {
-					return nil, err
-				}
-				importArgs = importArgs[:0]
-			}
-		}
-		if len(importArgs) > 0 {
-			if err := execImportsInsert(ctx, tx, importArgs, stats); err != nil {
-				return nil, err
-			}
-		}
+	if err := insertParsedFileImports(ctx, tx, repoID, fileID, parsed.Imports, stats); err != nil {
+		return nil, err
 	}
-	scopeRow := parsed.Language == "java" || parsed.Language == "kotlin" || parsed.Scope.Package != "" || parsed.Scope.ModulePath != "" || parsed.Scope.TerraformComplete
-	if parsed.Language == "lua" {
-		// A Lua row means exactly one thing, the debug-free proof
-		// luaDebugReachableSQL reads; no other scope fact may create it.
-		scopeRow = parsed.Scope.LuaDebugFree
-	}
-	if scopeRow {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO file_scope_evidence(repo_id, file_id, language, package_name, module_path, jvm_facade_class, jvm_facade_explicit, jvm_multifile) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, repoID, fileID, parsed.Language, parsed.Scope.Package, parsed.Scope.ModulePath, parsed.Scope.JVMFacade.Class, boolInt(parsed.Scope.JVMFacade.Explicit), boolInt(parsed.Scope.JVMFacade.Multifile)); err != nil {
-			return nil, err
-		}
-	}
-	if len(parsed.Scope.Modules) > 0 {
-		args := make([]any, 0, len(parsed.Scope.Modules)*7)
-		for _, module := range parsed.Scope.Modules {
-			args = append(args, repoID, fileID, module.OwnerModule, module.Name, module.ExternalPath, boolInt(module.Inline), module.Visibility)
-		}
-		if err := execBatchInsert(ctx, tx, "rust_module_evidence", "repo_id, file_id, owner_module, module_name, external_path, is_inline, visibility", 7, args, stats); err != nil {
-			return nil, err
-		}
-	}
-	if len(parsed.Scope.RustValueItems) > 0 {
-		args := make([]any, 0, len(parsed.Scope.RustValueItems)*5)
-		for _, item := range parsed.Scope.RustValueItems {
-			args = append(args, repoID, fileID, item.OwnerModule, item.Name, item.Kind)
-		}
-		if err := execBatchInsert(ctx, tx, "rust_value_item_evidence", "repo_id, file_id, owner_module, name, kind", 5, args, stats); err != nil {
-			return nil, err
-		}
+	if err := insertParsedFileScopeEvidence(ctx, tx, repoID, fileID, parsed, stats); err != nil {
+		return nil, err
 	}
 	if len(parsed.Scope.GoLocals) > 0 {
 		const goLocalCols = "repo_id, file_id, name, scope_start_line, scope_end_line, type_name, type_package, type_import_path, is_pointer, init_function, init_import_path"
@@ -3345,17 +3305,17 @@ func insertParsedFileGraph(
 		}
 	}
 
-	// P10 Pass 1: persist the test-link *fact* only. The target is recorded as
+	// test-link persistence rule Pass 1: persist the test-link *fact* only. The target is recorded as
 	// the parser's stable key and left unbound; binding it against the symbol
 	// table is a Pass-2 operation (ResolveTestLinks, resolve_test_links.go).
 	//
-	// Before P10 this loop looked each key up in `symbols` inside the write
+	// Before test-link persistence rule this loop looked each key up in `symbols` inside the write
 	// transaction, which made the result depend on whether the target file
 	// happened to be persisted earlier in the same indexing batch. `test_symbol_id`
 	// stays here because it names a symbol of *this* file, inserted a few lines
 	// above: it is intra-file and cannot be affected by batch order.
 	//
-	// P22.2: only a test file may declare test links. The producers key on the
+	// test-link ownership rule: only a test file may declare test links. The producers key on the
 	// function-name prefix alone, so a production file exporting
 	// `TestConnection()` would otherwise mint a link that Pass 2 could bind to a
 	// real production symbol -- a wrong test edge. IsTestFilePath is the single
@@ -3388,6 +3348,63 @@ func insertParsedFileGraph(
 		}
 	}
 	return symbolIDs, nil
+}
+
+// insertParsedFileScopeEvidence persists file identity and Rust lexical scope
+// facts in the caller's transaction. Resolution consumes these facts later.
+func insertParsedFileScopeEvidence(ctx context.Context, tx *sql.Tx, repoID, fileID int64, parsed graph.ParsedFile, stats *WriteStats) error {
+	scopeRow := parsed.Language == "java" || parsed.Language == "kotlin" || parsed.Scope.Package != "" || parsed.Scope.ModulePath != "" || parsed.Scope.TerraformComplete
+	if parsed.Language == "lua" {
+		// A Lua row means exactly one thing, the debug-free proof
+		// luaDebugReachableSQL reads; no other scope fact may create it.
+		scopeRow = parsed.Scope.LuaDebugFree
+	}
+	if scopeRow {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO file_scope_evidence(repo_id, file_id, language, package_name, module_path, jvm_facade_class, jvm_facade_explicit, jvm_multifile) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, repoID, fileID, parsed.Language, parsed.Scope.Package, parsed.Scope.ModulePath, parsed.Scope.JVMFacade.Class, boolInt(parsed.Scope.JVMFacade.Explicit), boolInt(parsed.Scope.JVMFacade.Multifile)); err != nil {
+			return err
+		}
+	}
+	if len(parsed.Scope.Modules) > 0 {
+		args := make([]any, 0, len(parsed.Scope.Modules)*7)
+		for _, module := range parsed.Scope.Modules {
+			args = append(args, repoID, fileID, module.OwnerModule, module.Name, module.ExternalPath, boolInt(module.Inline), module.Visibility)
+		}
+		if err := execBatchInsert(ctx, tx, "rust_module_evidence", "repo_id, file_id, owner_module, module_name, external_path, is_inline, visibility", 7, args, stats); err != nil {
+			return err
+		}
+	}
+	if len(parsed.Scope.RustValueItems) > 0 {
+		args := make([]any, 0, len(parsed.Scope.RustValueItems)*5)
+		for _, item := range parsed.Scope.RustValueItems {
+			args = append(args, repoID, fileID, item.OwnerModule, item.Name, item.Kind)
+		}
+		if err := execBatchInsert(ctx, tx, "rust_value_item_evidence", "repo_id, file_id, owner_module, name, kind", 5, args, stats); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertParsedFileImports persists parser import facts in the caller's
+// transaction. Resolution happens later, after the complete scan graph exists.
+func insertParsedFileImports(ctx context.Context, tx *sql.Tx, repoID, fileID int64, imports []string, stats *WriteStats) error {
+	if len(imports) == 0 {
+		return nil
+	}
+	args := make([]any, 0, min(len(imports), sqliteImportValuesBatchRows)*3)
+	for _, imp := range imports {
+		args = append(args, repoID, fileID, imp)
+		if len(args) >= sqliteImportValuesBatchRows*3 {
+			if err := execImportsInsert(ctx, tx, args, stats); err != nil {
+				return err
+			}
+			args = args[:0]
+		}
+	}
+	if len(args) > 0 {
+		return execImportsInsert(ctx, tx, args, stats)
+	}
+	return nil
 }
 
 // symbolRowKey identifies one inserted symbol row.
@@ -3971,7 +3988,7 @@ func (s *Store) MarkMissingDeleted(ctx context.Context, repoID, scanID int64) (i
 }
 
 // PreviousSymbolNamesForPaths returns the distinct symbol names the given files
-// declare RIGHT NOW, before a write replaces or removes them (P22.12).
+// declare RIGHT NOW, before a write replaces or removes them (rebind-before-write invariant).
 //
 // Uniqueness is a repository-wide property, so a name a file stops declaring
 // changes the answer for edges in files the batch never touches. Those edges are
@@ -4321,11 +4338,11 @@ func nullifyDeletedSymbolReferences(ctx context.Context, tx *sql.Tx, repoID int6
 	// this the row would survive pointing at a purged file and surface in
 	// RelatedTests(file=...).
 	//
-	// P10 unbinds rather than deleting. The row is a fact *declared by the test
+	// test-link persistence rule unbinds rather than deleting. The row is a fact *declared by the test
 	// file*, which still exists and still declares it; only the target went
 	// away. Deleting it destroyed target_stable_key too, so a target that merely
 	// moved to another file could never rebind -- exactly the "permanently miss a
-	// valid target" failure P10 exists to remove. Unbinding leaves the same
+	// valid target" failure test-link persistence rule exists to remove. Unbinding leaves the same
 	// observable state for RelatedTests (no target file, no target symbol) while
 	// letting Pass 2 rebind if the definition reappears anywhere.
 	if _, err := tx.ExecContext(ctx, `
@@ -4442,7 +4459,7 @@ func ensureResolverAmbiguousNamesTable(ctx context.Context, tx *sql.Tx) error {
 	}
 	// The veto predicate reads the test-file set to decide which caller kind a
 	// row applies to, so a strategy that ensures one table needs the other too --
-	// and the bind gate reads the import scope (P22.9) for the same reason.
+	// and the bind gate reads the import scope (import-scope policy) for the same reason.
 	if err := ensureResolverTestFilesTable(ctx, tx); err != nil {
 		return err
 	}
@@ -5478,7 +5495,7 @@ func (s *Store) ResolveEdgesForPathsAndNames(ctx context.Context, repoID int64, 
 	// ambiguous has to be reconsidered, not merely left alone. It runs first so
 	// the module pass below can immediately re-bind the own-module edges it
 	// clears, instead of finding them vetoed and unresolved.
-	// A changed file's IMPORT list is evidence too since P22.9, and it changes
+	// A changed file's IMPORT list is evidence too since import-scope policy, and it changes
 	// the answer for files the batch does not otherwise mention -- so the names
 	// whose visibility those edits could have flipped join the batch before
 	// anything is invalidated. See typeScopeNamesForChangedPaths.
@@ -5802,7 +5819,7 @@ func (s *Store) resolveDotSuffixIncrementally(ctx context.Context, repoID int64,
 }
 
 // invalidateNameEvidenceBindings unbinds implicit bindings whose uniqueness
-// evidence this batch may have changed (P22.8).
+// evidence this batch may have changed (import-evidence policy).
 //
 // Every implicit strategy binds only when its candidate set holds exactly one
 // eligible symbol. That is a property of the whole repository, not of one file,
@@ -5821,7 +5838,7 @@ func (s *Store) resolveDotSuffixIncrementally(ctx context.Context, repoID int64,
 // re-decide every cleared edge.
 //
 // The opposite direction -- a declaration REMOVED -- is answered outside this
-// function, and deliberately so (P22.12). The indexer now also collects the
+// function, and deliberately so (rebind-before-write invariant). The indexer now also collects the
 // names a replaced or deleted file previously declared and passes OLD union NEW
 // to ResolveEdgesForPathsAndNames, so a vanished name reaches the resolver. It
 // does not reach THIS pass in any meaningful way, and must not: a name with a
@@ -5831,7 +5848,7 @@ func (s *Store) resolveDotSuffixIncrementally(ctx context.Context, repoID int64,
 //
 // Two exclusions, for opposite reasons:
 //
-//   - `cross_language_ref` edges are explicit P19b links, bound by their own
+//   - `cross_language_ref` edges are explicit explicit cross-language link links, bound by their own
 //     pass from import-bridge evidence. An implicit name pass neither owns nor
 //     can restore them. The strategy predicate below already excludes their two
 //     strategies, so the edge_kind guard is a second, independent line: this
@@ -6618,17 +6635,23 @@ type resolveEdgeTargetsOutcome struct {
 	rustStats          RustResolutionStats
 }
 
+type edgeResolution struct {
+	edgeID   int64
+	dstID    int64
+	strategy string
+}
+
 // binderFallback decides which evidence level a dst_name may fall back to when
 // its exact qualified lookup finds nothing, and returns the lookup value plus
 // the symbols column it must be matched against ("" means no safe fallback --
 // the edge stays unresolved).
 //
-// The classification is by the dst_name's own syntax (P22.1):
+// The classification is by the dst_name's own syntax (spelling classification):
 //
 //   - Bare names (`Close`) use the bare-name lookup, restricted to the kinds a
 //     call edge can denote -- the same candidate set and the same reported
-//     strategy (exact_name) as the repo-wide bare-name pass, since P22.8.
-//   - Import-path spellings (containing '/') abstain (P22.8). They are
+//     strategy (exact_name) as the repo-wide bare-name pass, since import-evidence policy.
+//   - Import-path spellings (containing '/') abstain (import-evidence policy). They are
 //     package-qualified by construction, and the package they name is decided
 //     by explicit evidence: resolveOwnModuleImports maps the import path
 //     against the repository's own `go.mod` files and binds the exact package
@@ -6636,8 +6659,8 @@ type resolveEdgeTargetsOutcome struct {
 //     import path that does NOT map into the module names something outside
 //     the repository -- `database/sql.Open` is stdlib, `github.com/acme/lib.Open`
 //     is a dependency -- and the project's own unique `Open` is simply not what
-//     was called. Degrading to the tail was the pre-P22.5 stopgap this comment
-//     used to defer; it survived into P22.8 as the single largest source of
+//     was called. Degrading to the tail was the pre-legacy tail fallback stopgap this comment
+//     used to defer; it survived into import-evidence policy as the single largest source of
 //     full-index/incremental divergence, and it never produced a binding the
 //     repo-wide resolver agreed with (measured: 0 on CodeGraph, pprof and
 //     mitmproxy, against 18 wrong ones). Non-Go parsers also emit slash-bearing
@@ -6693,6 +6716,7 @@ func setToSlice(set map[string]struct{}) []string {
 	for name := range set {
 		out = append(out, name)
 	}
+	slices.Sort(out)
 	return out
 }
 
@@ -7185,7 +7209,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	if len(targets) == 0 {
 		return outcome, nil
 	}
-	// P22.28: a Go selector call whose qualifier the calling file binds locally
+	// local selector binding policy: a Go selector call whose qualifier the calling file binds locally
 	// is answered by the receiver's proven type or by nothing, and never by a
 	// repo-wide coincidence. resolveGoReceiverScope binds what it can prove and
 	// claims the rest; a claimed edge leaves the batch here, so nothing below
@@ -7233,7 +7257,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			return outcome, nil
 		}
 	}
-	// P22.6: a bare spelling in a Go file is answered by the calling symbol's own
+	// package-scope policy: a bare spelling in a Go file is answered by the calling symbol's own
 	// package and by nothing else, so those targets take a separate lookup and
 	// never consult the repo-wide candidate maps below. This is the Go-side twin
 	// of resolveGoPackageScopedBareNames; the two must agree edge for edge.
@@ -7349,7 +7373,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	if err != nil {
 		return outcome, err
 	}
-	// The P22.9 import scope, built only when a type candidate is actually in
+	// The import-scope policy import scope, built only when a type candidate is actually in
 	// play. It costs one scan of `files` and one of `file_imports`, and the
 	// overwhelming majority of incremental batches resolve nothing but callables,
 	// so the guard keeps that off the common path entirely.
@@ -7361,7 +7385,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		}
 	}
 
-	// P22.15: a bare C/C++ spelling may not claim another class's member
+	// C/C++ receiver-scope policy: a bare C/C++ spelling may not claim another class's member
 	// (cpp_class_scope.go). Both halves are batched -- one indexed lookup per
 	// distinct bare name, one per chunk of bare C/C++ edges -- and both are built
 	// only when the batch actually holds such an edge, so a Go-only or
@@ -7416,17 +7440,6 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 	facts.cppNamespaceTargets, facts.cppCallerNamespaces = cppNamespaceTargets, cppCallerNamespaces
 	facts.bareLevel, facts.testFileIDs = bareLevel, testFileIDs
 
-	type edgeResolution struct {
-		edgeID int64
-		dstID  int64
-		// strategy names the evidence level that actually bound this edge, so
-		// the UPDATE below can persist it alongside dst_symbol_id. The binder
-		// has five: the Go package-scoped bare pass (P22.6), the qualified-name
-		// lookup, the dot_tail2/dot_tail3 member fallbacks, and the bare-name
-		// lookup (binderFallback picks which one a dst_name may consult).
-		// binderStrategies is the registered set.
-		strategy string
-	}
 	resolutions := make([]edgeResolution, 0, len(targets))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -7572,68 +7585,8 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		return outcome, nil
 	}
 
-	// `strategy_rank` is the row's index into binderStrategies. The strategy and
-	// confidence strings stay out of the temp table entirely; the single UPDATE
-	// below decodes the rank back into them with a CASE. That keeps the per-row
-	// payload at the two bound ids it was before provenance existed, plus one
-	// small integer written as statement text.
-	//
-	// Recreated rather than reused: the shape of this table changed once
-	// already, and a survivor from an older definition would fail the INSERT on
-	// a column count instead of being repaired. Matches how every other resolver
-	// temp table in this file is set up.
-	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_edge_resolution`); err != nil {
-		_ = tx.Rollback()
-		return outcome, err
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE tmp_edge_resolution(edge_id INTEGER PRIMARY KEY, dst_symbol_id INTEGER NOT NULL, strategy_rank INTEGER NOT NULL)`); err != nil {
-		_ = tx.Rollback()
-		return outcome, err
-	}
-
-	// One pass over `resolutions`, chunked to stay under SQLite's default
-	// variable limit (999). Each row still binds exactly two values -- its rank
-	// is interpolated into the VALUES list rather than bound -- so the chunk
-	// size is unchanged from before provenance existed.
-	const maxPairsPerInsert = 400
-	for start := 0; start < len(resolutions); start += maxPairsPerInsert {
-		end := min(start+maxPairsPerInsert, len(resolutions))
-		chunk := resolutions[start:end]
-		var b strings.Builder
-		b.WriteString(`INSERT INTO tmp_edge_resolution(edge_id, dst_symbol_id, strategy_rank) VALUES `)
-		args := make([]any, 0, len(chunk)*2)
-		for i, r := range chunk {
-			if i > 0 {
-				b.WriteString(",")
-			}
-			// The rank goes into the statement text, not the bound values: it is
-			// a small compile-time-derived integer, and binding it would widen
-			// every row's argument payload for no gain.
-			b.WriteString("(?,?,")
-			b.WriteString(binderStrategyRankLiteral(r.strategy))
-			b.WriteString(")")
-			args = append(args, r.edgeID, r.dstID)
-		}
-		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
-			_ = tx.Rollback()
-			return outcome, err
-		}
-	}
-
-	// One statement writes the destination and the explanation together, so a
-	// bound edge can never be left unexplained -- the strategy_rank is decoded
-	// back into its strings by binderSetResolvedSQL.
-	updateRes, err := tx.ExecContext(ctx, `
-		UPDATE edges
-		`+binderSetResolvedSQL()+`
-		FROM tmp_edge_resolution t
-		WHERE t.edge_id = edges.id
-	`)
+	updateRes, err := persistEdgeResolutions(ctx, tx, resolutions)
 	if err != nil {
-		_ = tx.Rollback()
-		return outcome, err
-	}
-	if _, err := tx.ExecContext(ctx, `DROP TABLE tmp_edge_resolution`); err != nil {
 		_ = tx.Rollback()
 		return outcome, err
 	}
@@ -7650,6 +7603,51 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		outcome.resolved += int(n)
 	}
 	return outcome, nil
+}
+
+// persistEdgeResolutions atomically writes resolver destinations and provenance
+// through the caller-owned transaction. Candidate selection stays separate so
+// language vetoes and ambiguity accounting cannot be changed by persistence.
+func persistEdgeResolutions(ctx context.Context, tx *sql.Tx, resolutions []edgeResolution) (sql.Result, error) {
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_edge_resolution`); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE tmp_edge_resolution(edge_id INTEGER PRIMARY KEY, dst_symbol_id INTEGER NOT NULL, strategy_rank INTEGER NOT NULL)`); err != nil {
+		return nil, err
+	}
+	const maxPairsPerInsert = 400
+	for start := 0; start < len(resolutions); start += maxPairsPerInsert {
+		end := min(start+maxPairsPerInsert, len(resolutions))
+		chunk := resolutions[start:end]
+		var b strings.Builder
+		b.WriteString(`INSERT INTO tmp_edge_resolution(edge_id, dst_symbol_id, strategy_rank) VALUES `)
+		args := make([]any, 0, len(chunk)*2)
+		for i, resolution := range chunk {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString("(?,?,")
+			b.WriteString(binderStrategyRankLiteral(resolution.strategy))
+			b.WriteString(")")
+			args = append(args, resolution.edgeID, resolution.dstID)
+		}
+		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
+			return nil, err
+		}
+	}
+	updateRes, err := tx.ExecContext(ctx, `
+		UPDATE edges
+		`+binderSetResolvedSQL()+`
+		FROM tmp_edge_resolution t
+		WHERE t.edge_id = edges.id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE tmp_edge_resolution`); err != nil {
+		return nil, err
+	}
+	return updateRes, nil
 }
 
 // resolveSymbolsByQualifiedNames returns qualified-name candidate groups keyed
@@ -7693,7 +7691,7 @@ func (s *Store) resolveUniqueSymbolsByNames(ctx context.Context, repoID int64, n
 // row order, which is precisely the tie-break P3 removed, one careless read away
 // from returning.
 //
-// Two populations, not one (P22.12). What an evidence level's candidates ARE is
+// Two populations, not one (rebind-before-write invariant). What an evidence level's candidates ARE is
 // a property of the level; what THIS strategy may bind out of them is narrower.
 // They coincide everywhere except the bare-name level, where the repo-wide
 // resolver reaches the same symbols through two strategies -- `exact_name`,
@@ -7908,7 +7906,7 @@ func resolveSymbolCandidatesQuery(ctx context.Context, q queryContexter, repoID 
 		// recordAmbiguousResolverNames therefore counts their union when it
 		// decides whether the level is undecidable, while `exact_name` binds only
 		// the kind-restricted half. Loading only that half -- which is what the
-		// binder did before P22.12 -- made a name declared once as a callable and
+		// binder did before rebind-before-write invariant -- made a name declared once as a callable and
 		// once as a container-bearing enum look unique here and ambiguous there,
 		// so the same tree resolved differently after an update than after an
 		// index. resolverBareNameLevelKindsSQL is the level; the `bindable` flag
@@ -7961,7 +7959,7 @@ func resolveSymbolCandidatesQuery(ctx context.Context, q queryContexter, repoID 
 			key := symbolLangKey{name: name, language: language}
 			_, isTest := testFileIDs[fileID]
 			out.groups[key] = out.groups[key].add(id, isTest, column != "name" || resolverBareNameKindBindable(kind))
-			// Recorded at every level, because whether the P22.9 scope rule applies
+			// Recorded at every level, because whether the import-scope policy scope rule applies
 			// is decided by the edge's *spelling*, not by which level matched: a
 			// bare dst_name can equal a symbol's qualified_name as easily as its
 			// name. The binder's goBareCallName guard is what keeps qualifier-
@@ -8532,7 +8530,7 @@ func (s *Store) relatedTests(ctx context.Context, repoID int64, symbol, file str
 		}
 		targetFileID = matches[0]
 		// Two evidence classes, deduplicated per (test file, test symbol) with the
-		// strongest surviving (P22.2):
+		// strongest surviving (test-link ownership rule):
 		//
 		//   - persisted test_links rows whose file-level target is this file
 		//     (symbol-bound rows carry the symbol's file; sibling-bound rows carry
@@ -9759,7 +9757,7 @@ func (s *Store) symbolsByIDs(ctx context.Context, repoID int64, ids []int64, lim
 // grouped by the source symbol that spelled them.
 //
 // The grouping is what lets a bare Go spelling be scoped to the package of the
-// symbol that actually wrote it (P22.6): merging every source's names into one
+// symbol that actually wrote it (package-scope policy): merging every source's names into one
 // set first would leave nothing to scope against once several sources of an
 // ambiguous name live in different packages.
 //
@@ -10160,7 +10158,7 @@ func (s *Store) PageRank(ctx context.Context, repoID int64, limit int) ([]map[st
 	// Step 3: find the score cut, then order everything that reaches it by
 	// identity and take the page.
 	//
-	// Selection and ordering have to be one decision. The pre-P19 shape cut the
+	// Selection and ordering have to be one decision. The earlier shape cut the
 	// page first and ordered it afterwards, which makes the *membership*
 	// arbitrary among ties -- and ties are the common case, since every leaf
 	// scores the same. No amount of ordering afterwards repairs that.
@@ -10206,7 +10204,7 @@ func (s *Store) PageRank(ctx context.Context, repoID int64, limit int) ([]map[st
 	rowsOut := make([]rankedRow, 0, len(candidates))
 	for _, r := range candidates {
 		// A rank entry whose symbol row vanished mid-query is skipped, as it was
-		// before P19.
+		// before the neighbor-expansion invariant.
 		si, ok := identity[r.id]
 		if !ok {
 			continue

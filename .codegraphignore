@@ -3,6 +3,7 @@
 # to config defaults.
 
 .codegraph/**
+tmp/**
 
 codegraph
 codegraph.exe

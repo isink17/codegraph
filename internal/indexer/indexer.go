@@ -70,6 +70,14 @@ type fileResult struct {
 	parseDur   time.Duration
 }
 
+type scanRepositoryMetadata struct {
+	composer        phpComposerPSR4Discovery
+	composerChanged bool
+	swiftModules    swiftModuleMap
+	goModules       []store.GoModuleEvidence
+	manifestChanged bool
+}
+
 func New(s *store.Store, registry *parser.Registry, embedder embedding.Embedder) *Indexer {
 	if embedder == nil {
 		embedder = embedding.NewNoop()
@@ -102,18 +110,71 @@ func languageAllowed(allowed []string, language string) bool {
 	return len(allowed) == 0 || slices.Contains(allowed, language)
 }
 
+// languagesForCandidatePaths applies the same admission rules as the scan
+// producer before identifying parser languages that a path-scoped run can
+// mutate. Missing paths are intentional watcher deletions, not profile work.
+func languagesForCandidatePaths(repoRoot string, paths, include, exclude []string, registry *parser.Registry) map[string]struct{} {
+	languages := make(map[string]struct{}, len(paths))
+	for _, rel := range paths {
+		if shouldIgnorePath(rel, exclude) || shouldSkipFile(rel, include, exclude) {
+			continue
+		}
+		if info, err := candidateFileInfo(filepath.Join(repoRoot, rel)); err != nil || info == nil {
+			continue
+		}
+		if adapter := registry.AdapterFor(rel); adapter != nil {
+			languages[adapter.Language()] = struct{}{}
+		}
+	}
+	return languages
+}
+
+// discoverScanRepositoryMetadata gathers repository-level facts used by both
+// candidate planning and file processing. Store fingerprints are read in the
+// same order as discovery; callers decide how a changed fingerprint affects
+// the scan plan.
+func discoverScanRepositoryMetadata(ctx context.Context, s *store.Store, repoRoot string, repoID int64) (scanRepositoryMetadata, error) {
+	composer, err := discoverPHPComposerPSR4(repoRoot)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	previousComposerFingerprint, composerFingerprintKnown, err := s.PHPComposerPSR4Fingerprint(ctx, repoID)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	swiftModules, err := discoverSwiftModules(repoRoot)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	goModules, err := store.DiscoverGoModuleEvidence(repoRoot)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	previousFingerprint, fingerprintKnown, err := s.SwiftPMManifestFingerprint(ctx, repoID)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	return scanRepositoryMetadata{
+		composer:        composer,
+		composerChanged: !composerFingerprintKnown || previousComposerFingerprint != composer.Fingerprint,
+		swiftModules:    swiftModules,
+		goModules:       goModules,
+		manifestChanged: !fingerprintKnown || previousFingerprint != swiftModules.fingerprint,
+	}, nil
+}
+
 func (i *Indexer) Index(ctx context.Context, opts Options) (store.ScanSummary, error) {
-	return i.run(ctx, opts)
+	return i.runScan(ctx, opts)
 }
 
 func (i *Indexer) Update(ctx context.Context, opts Options) (store.ScanSummary, error) {
 	if opts.ScanKind == "" {
 		opts.ScanKind = "update"
 	}
-	return i.run(ctx, opts)
+	return i.runScan(ctx, opts)
 }
 
-func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, error) {
+func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary, error) {
 	// Deliberately the first statement in the run: Options.Paths is
 	// caller-controlled, and a candidate that escapes RepoRoot must be refused
 	// before this repository's config is read, before its repo row is touched,
@@ -179,28 +240,15 @@ func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, err
 	// Read before any later step rewrites candidatePaths (manifest change,
 	// profile expansion): it is the caller's request, not the expanded plan.
 	fullIndexRequest := len(candidatePaths) == 0 && scanKind != "update"
-	composer, err := discoverPHPComposerPSR4(opts.RepoRoot)
+	metadata, err := discoverScanRepositoryMetadata(ctx, i.store, opts.RepoRoot, repo.ID)
 	if err != nil {
 		return store.ScanSummary{}, err
 	}
-	previousComposerFingerprint, composerFingerprintKnown, err := i.store.PHPComposerPSR4Fingerprint(ctx, repo.ID)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	composerChanged := !composerFingerprintKnown || previousComposerFingerprint != composer.Fingerprint
-	swiftModules, err := discoverSwiftModules(opts.RepoRoot)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	goModules, err := store.DiscoverGoModuleEvidence(opts.RepoRoot)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	previousFingerprint, fingerprintKnown, err := i.store.SwiftPMManifestFingerprint(ctx, repo.ID)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	manifestChanged := !fingerprintKnown || previousFingerprint != swiftModules.fingerprint
+	composer := metadata.composer
+	composerChanged := metadata.composerChanged
+	swiftModules := metadata.swiftModules
+	goModules := metadata.goModules
+	manifestChanged := metadata.manifestChanged
 	if manifestChanged {
 		candidatePaths = nil
 	}
@@ -214,21 +262,10 @@ func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, err
 	// watcher flush of deletions), cannot create a mixed graph, and refusing
 	// such a flush would stall the watcher over files it was only going to
 	// retire.
-	candidateLanguages := make(map[string]struct{}, len(candidatePaths))
-	for _, rel := range candidatePaths {
-		if shouldIgnorePath(rel, opts.Exclude) || shouldSkipFile(rel, opts.Include, opts.Exclude) {
-			continue
-		}
-		if info, err := candidateFileInfo(filepath.Join(opts.RepoRoot, rel)); err != nil || info == nil {
-			continue
-		}
-		if adapter := i.registry.AdapterFor(rel); adapter != nil {
-			candidateLanguages[adapter.Language()] = struct{}{}
-		}
-	}
+	candidateLanguages := languagesForCandidatePaths(opts.RepoRoot, candidatePaths, opts.Include, opts.Exclude, i.registry)
 
 	// ------------------------------------------------------------------
-	// Parser-profile safety (P22.29).
+	// Parser-profile safety.
 	//
 	// Deliberately before BeginScan: a refused downgrade must leave the
 	// database byte-identical, and the cheapest way to guarantee that is to
@@ -279,20 +316,16 @@ func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, err
 	if err != nil {
 		return store.ScanSummary{}, err
 	}
+	indexedLanguages, err := i.store.IndexedLanguages(ctx, repo.ID)
+	if err != nil {
+		return store.ScanSummary{}, err
+	}
 	if repairGraph || !pathScoped && (scanKind != "update" || !xlangCurrent) {
-		indexedLanguages, err := i.store.IndexedLanguages(ctx, repo.ID)
-		if err != nil {
-			return store.ScanSummary{}, err
-		}
 		semanticCompatibilityAffected = func(language string) bool {
 			_, exists := indexedLanguages[language]
 			_, pending := pendingLanguages[language]
 			return exists || pending
 		}
-	}
-	indexedLanguages, err := i.store.IndexedLanguages(ctx, repo.ID)
-	if err != nil {
-		return store.ScanSummary{}, err
 	}
 	semanticStale, err := i.store.PlanParserSemanticEpochs(ctx, repo.ID, semanticEpochs, semanticCompatibilityAffected)
 	if err != nil {
@@ -631,7 +664,7 @@ func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, err
 	replaceBatch := make([]store.ReplaceFileGraphInput, 0, replaceBatchSize)
 	changedPathSet := make(map[string]struct{}, 64)
 	changedSymbolNameSet := make(map[string]struct{}, 256)
-	// Names the repository STOPS declaring in this run (P22.12). Uniqueness is a
+	// Names the repository STOPS declaring in this run. Uniqueness is a
 	// repo-wide property, so removing a declaration can make an edge in an
 	// untouched file decidable, exactly as adding one can make it undecidable.
 	// The new parse cannot mention a vanished name, so it is read off the store
@@ -1190,7 +1223,7 @@ func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, err
 	}
 	// Cross-language edges are a complete derived set. Any parser graph
 	// replacement, retirement, or deletion clears the durable currentness marker
-	// in the same store transaction; an absent marker also covers pre-P22.37
+	// in the same store transaction; an absent marker also covers legacy
 	// databases and incomplete prior scans.
 	if repairGraph || !xlangCurrent || len(changedPathSet) > 0 || pathScoped {
 		var resolveErr error
@@ -1206,7 +1239,7 @@ func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, err
 			return summary, i.failScan(ctx, scanID, summary, started, resolveErr)
 		}
 	}
-	// Test links: one canonical repo-wide pass (P22.2). Unlike edge resolution
+	// Test links use one canonical repo-wide pass. Unlike edge resolution
 	// it is not scoped to the changed batch, because the canonical pass is what
 	// guarantees full-index/update parity (a candidate added or deleted outside
 	// the batch can change a binding anywhere), and it costs O(test_links) in a
@@ -1228,8 +1261,8 @@ func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, err
 		if len(changedPathSet) == 0 && len(removedSymbolNameSet) == 0 && !repoWideResolve {
 			// Edge resolution did not run; the timings above are the test-link
 			// pass alone, and the mode should say so instead of "none". The
-			// removed-name condition matches the dispatch above: since P22.12 a
-			// deletion-only run DOES resolve, and reporting `test_links` there
+			// removed-name condition matches the dispatch above: a deletion-only
+			// run DOES resolve, and reporting `test_links` there
 			// would deny work that happened.
 			if summary.ResolveMode == "resolver_policy" {
 				summary.ResolveMode += "+test_links"
