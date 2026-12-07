@@ -3059,22 +3059,8 @@ func insertParsedFileGraph(
 		}
 	}
 
-	if len(parsed.Imports) > 0 {
-		importArgs := make([]any, 0, min(len(parsed.Imports), sqliteImportValuesBatchRows)*3)
-		for _, imp := range parsed.Imports {
-			importArgs = append(importArgs, repoID, fileID, imp)
-			if len(importArgs) >= sqliteImportValuesBatchRows*3 {
-				if err := execImportsInsert(ctx, tx, importArgs, stats); err != nil {
-					return nil, err
-				}
-				importArgs = importArgs[:0]
-			}
-		}
-		if len(importArgs) > 0 {
-			if err := execImportsInsert(ctx, tx, importArgs, stats); err != nil {
-				return nil, err
-			}
-		}
+	if err := insertParsedFileImports(ctx, tx, repoID, fileID, parsed.Imports, stats); err != nil {
+		return nil, err
 	}
 	scopeRow := parsed.Language == "java" || parsed.Language == "kotlin" || parsed.Scope.Package != "" || parsed.Scope.ModulePath != "" || parsed.Scope.TerraformComplete
 	if parsed.Language == "lua" {
@@ -3388,6 +3374,28 @@ func insertParsedFileGraph(
 		}
 	}
 	return symbolIDs, nil
+}
+
+// insertParsedFileImports persists parser import facts in the caller's
+// transaction. Resolution happens later, after the complete scan graph exists.
+func insertParsedFileImports(ctx context.Context, tx *sql.Tx, repoID, fileID int64, imports []string, stats *WriteStats) error {
+	if len(imports) == 0 {
+		return nil
+	}
+	args := make([]any, 0, min(len(imports), sqliteImportValuesBatchRows)*3)
+	for _, imp := range imports {
+		args = append(args, repoID, fileID, imp)
+		if len(args) >= sqliteImportValuesBatchRows*3 {
+			if err := execImportsInsert(ctx, tx, args, stats); err != nil {
+				return err
+			}
+			args = args[:0]
+		}
+	}
+	if len(args) > 0 {
+		return execImportsInsert(ctx, tx, args, stats)
+	}
+	return nil
 }
 
 // symbolRowKey identifies one inserted symbol row.
