@@ -96,6 +96,14 @@ traced and deliberately left unextracted:
 The shared-looking pieces are therefore policy boundaries, not equivalent
 wrappers. No CLI extraction was justified by current evidence.
 
+## Watcher retry consolidation
+
+`queueDirtyWithRetry` and `queueDirtyPathsWithRetry` had identical three-attempt
+backoff, injected-failure, cancellation, and error-wrapping logic. The current
+candidate centralizes that policy in `retryQueue`; the single-file and batch
+store operations remain separate closures, and their error labels are
+unchanged. Watcher package tests and race tests both passed (45 each).
+
 ## Explicitly not reviewed yet
 
 All other handwritten production, test, tool, script, documentation, migration,

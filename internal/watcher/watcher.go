@@ -1025,11 +1025,23 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 }
 
 func (w *Watcher) queueDirtyPathsWithRetry(ctx context.Context, repoID int64, paths []string, reason string) error {
+	return retryQueue(ctx, fmt.Sprintf("queue %d dirty files", len(paths)), func() error {
+		return w.store.QueueDirtyFiles(ctx, repoID, paths, reason)
+	})
+}
+
+func (w *Watcher) queueDirtyWithRetry(ctx context.Context, repoID int64, path, reason string) error {
+	return retryQueue(ctx, fmt.Sprintf("queue dirty file %s", path), func() error {
+		return w.store.QueueDirtyFile(ctx, repoID, path, reason)
+	})
+}
+
+func retryQueue(ctx context.Context, description string, queue func() error) error {
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if lastErr = queueFailure(); lastErr == nil {
-			lastErr = w.store.QueueDirtyFiles(ctx, repoID, paths, reason)
+			lastErr = queue()
 		}
 		if lastErr == nil {
 			return nil
@@ -1040,27 +1052,7 @@ func (w *Watcher) queueDirtyPathsWithRetry(ctx context.Context, repoID int64, pa
 		case <-time.After(time.Duration(attempt*50) * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("queue %d dirty files: %w", len(paths), lastErr)
-}
-
-func (w *Watcher) queueDirtyWithRetry(ctx context.Context, repoID int64, path, reason string) error {
-	const maxAttempts = 3
-	var lastErr error
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if lastErr = queueFailure(); lastErr == nil {
-			lastErr = w.store.QueueDirtyFile(ctx, repoID, path, reason)
-		}
-		if lastErr == nil {
-			return nil
-		}
-		delay := time.Duration(attempt*50) * time.Millisecond
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
-		}
-	}
-	return fmt.Errorf("queue dirty file %s: %w", path, lastErr)
+	return fmt.Errorf("%s: %w", description, lastErr)
 }
 
 // updateConverging runs one watcher update, upgrading a path-scoped run to a
