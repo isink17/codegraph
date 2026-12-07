@@ -3350,63 +3350,6 @@ func insertParsedFileGraph(
 	return symbolIDs, nil
 }
 
-// insertParsedFileScopeEvidence persists file identity and Rust lexical scope
-// facts in the caller's transaction. Resolution consumes these facts later.
-func insertParsedFileScopeEvidence(ctx context.Context, tx *sql.Tx, repoID, fileID int64, parsed graph.ParsedFile, stats *WriteStats) error {
-	scopeRow := parsed.Language == "java" || parsed.Language == "kotlin" || parsed.Scope.Package != "" || parsed.Scope.ModulePath != "" || parsed.Scope.TerraformComplete
-	if parsed.Language == "lua" {
-		// A Lua row means exactly one thing, the debug-free proof
-		// luaDebugReachableSQL reads; no other scope fact may create it.
-		scopeRow = parsed.Scope.LuaDebugFree
-	}
-	if scopeRow {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO file_scope_evidence(repo_id, file_id, language, package_name, module_path, jvm_facade_class, jvm_facade_explicit, jvm_multifile) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, repoID, fileID, parsed.Language, parsed.Scope.Package, parsed.Scope.ModulePath, parsed.Scope.JVMFacade.Class, boolInt(parsed.Scope.JVMFacade.Explicit), boolInt(parsed.Scope.JVMFacade.Multifile)); err != nil {
-			return err
-		}
-	}
-	if len(parsed.Scope.Modules) > 0 {
-		args := make([]any, 0, len(parsed.Scope.Modules)*7)
-		for _, module := range parsed.Scope.Modules {
-			args = append(args, repoID, fileID, module.OwnerModule, module.Name, module.ExternalPath, boolInt(module.Inline), module.Visibility)
-		}
-		if err := execBatchInsert(ctx, tx, "rust_module_evidence", "repo_id, file_id, owner_module, module_name, external_path, is_inline, visibility", 7, args, stats); err != nil {
-			return err
-		}
-	}
-	if len(parsed.Scope.RustValueItems) > 0 {
-		args := make([]any, 0, len(parsed.Scope.RustValueItems)*5)
-		for _, item := range parsed.Scope.RustValueItems {
-			args = append(args, repoID, fileID, item.OwnerModule, item.Name, item.Kind)
-		}
-		if err := execBatchInsert(ctx, tx, "rust_value_item_evidence", "repo_id, file_id, owner_module, name, kind", 5, args, stats); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// insertParsedFileImports persists parser import facts in the caller's
-// transaction. Resolution happens later, after the complete scan graph exists.
-func insertParsedFileImports(ctx context.Context, tx *sql.Tx, repoID, fileID int64, imports []string, stats *WriteStats) error {
-	if len(imports) == 0 {
-		return nil
-	}
-	args := make([]any, 0, min(len(imports), sqliteImportValuesBatchRows)*3)
-	for _, imp := range imports {
-		args = append(args, repoID, fileID, imp)
-		if len(args) >= sqliteImportValuesBatchRows*3 {
-			if err := execImportsInsert(ctx, tx, args, stats); err != nil {
-				return err
-			}
-			args = args[:0]
-		}
-	}
-	if len(args) > 0 {
-		return execImportsInsert(ctx, tx, args, stats)
-	}
-	return nil
-}
-
 // symbolRowKey identifies one inserted symbol row.
 //
 // stable_key alone is not enough: several adapters scope it to the module and
@@ -6782,23 +6725,9 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			}
 		}
 	}
-	filtered := targets[:0]
-	for _, target := range targets {
-		// Kotlin hierarchy edges are resolved only by the evidence-scoped pass;
-		// generic name binding must never rewrite them into call edges.
-		if target.edgeKind == EdgeKindTypeHierarchy || target.edgeKind == EdgeKindMethodOverride {
-			continue
-		}
-		if _, owned := swiftIDs[target.edgeID]; owned {
-			continue
-		}
-		if swiftGenericCallVeto(target.srcLanguage, target.evidence) {
-			outcome.unresolved++
-			continue
-		}
-		filtered = append(filtered, target)
-	}
-	targets = filtered
+	var vetoed int
+	targets, vetoed = filterGenericBinderTargets(targets, swiftIDs)
+	outcome.unresolved += vetoed
 	if len(targets) == 0 {
 		return outcome, nil
 	}
@@ -6885,17 +6814,8 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		javaFiles[target.srcFileID] = struct{}{}
 	}
 	if len(javaFiles) > 0 {
-		seenFiles := map[int64]struct{}{}
-		if err := sqliteBatchedIDQuery(ctx, s.db, sortedIDs(javaFiles),
-			`SELECT file_id FROM file_scope_evidence WHERE repo_id=? AND file_id IN (`,
-			[]any{repoID}, func(scan func(...any) error) error {
-				var id int64
-				if err := scan(&id); err != nil {
-					return err
-				}
-				seenFiles[id] = struct{}{}
-				return nil
-			}); err != nil {
+		seenFiles, err := scopedFileIDs(ctx, s.db, repoID, "java", javaFiles)
+		if err != nil {
 			return outcome, err
 		}
 		for _, target := range targets {
@@ -6910,17 +6830,10 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			return outcome, err
 		}
 		outcome.resolved += n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if target.srcLanguage != "java" {
-				remaining = append(remaining, target)
-				continue
-			}
-			if _, scoped := javaIDs[target.edgeID]; !scoped {
-				remaining = append(remaining, target)
-			}
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			_, scoped := javaIDs[target.edgeID]
+			return target.srcLanguage == "java" && scoped
+		})
 	}
 	kotlinIDs := make(map[int64]struct{})
 	kotlinFiles := make(map[int64]struct{})
@@ -6930,17 +6843,8 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		}
 	}
 	if len(kotlinFiles) > 0 {
-		seenKotlinFiles := map[int64]struct{}{}
-		if err := sqliteBatchedIDQuery(ctx, s.db, sortedIDs(kotlinFiles),
-			`SELECT file_id FROM file_scope_evidence WHERE repo_id=? AND language='kotlin' AND file_id IN (`,
-			[]any{repoID}, func(scan func(...any) error) error {
-				var id int64
-				if err := scan(&id); err != nil {
-					return err
-				}
-				seenKotlinFiles[id] = struct{}{}
-				return nil
-			}); err != nil {
+		seenKotlinFiles, err := scopedFileIDs(ctx, s.db, repoID, "kotlin", kotlinFiles)
+		if err != nil {
 			return outcome, err
 		}
 		for _, target := range targets {
@@ -6955,17 +6859,10 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			return outcome, err
 		}
 		outcome.resolved += n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if target.srcLanguage != "kotlin" {
-				remaining = append(remaining, target)
-				continue
-			}
-			if _, scoped := kotlinIDs[target.edgeID]; !scoped {
-				remaining = append(remaining, target)
-			}
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			_, scoped := kotlinIDs[target.edgeID]
+			return target.srcLanguage == "kotlin" && scoped
+		})
 	}
 	tsIDs := make(map[int64]struct{})
 	for _, target := range targets {
@@ -6979,13 +6876,7 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			return outcome, err
 		}
 		outcome.resolved += n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if !binderOwnsTypeScript(target) {
-				remaining = append(remaining, target)
-			}
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, binderOwnsTypeScript)
 	}
 	pyIDs := make(map[int64]struct{})
 	for _, target := range targets {
@@ -7026,13 +6917,9 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			return outcome, err
 		}
 		outcome.resolved += n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if target.srcLanguage != "csharp" {
-				remaining = append(remaining, target)
-			}
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			return target.srcLanguage == "csharp"
+		})
 	}
 	if len(targets) == 0 {
 		return outcome, nil
@@ -7053,14 +6940,10 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			return outcome, err
 		}
 		outcome.resolved += n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if _, owned := phpIDs[target.edgeID]; owned {
-				continue
-			}
-			remaining = append(remaining, target)
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			_, owned := phpIDs[target.edgeID]
+			return owned
+		})
 	}
 	if len(targets) == 0 {
 		return outcome, nil
@@ -7084,14 +6967,10 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		// Owned but unbound edges are still edges this batch decided; dropping
 		// them from the count would make the batch look smaller than it was.
 		outcome.unresolved += len(rubyIDs) - n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if _, owned := rubyIDs[target.edgeID]; owned {
-				continue
-			}
-			remaining = append(remaining, target)
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			_, owned := rubyIDs[target.edgeID]
+			return owned
+		})
 	}
 	if len(targets) == 0 {
 		return outcome, nil
@@ -7146,14 +7025,10 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		}
 		outcome.resolved += n
 		outcome.unresolved += len(luaIDs) - n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if _, owned := luaIDs[target.edgeID]; owned {
-				continue
-			}
-			remaining = append(remaining, target)
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			_, owned := luaIDs[target.edgeID]
+			return owned
+		})
 	}
 	if len(targets) == 0 {
 		return outcome, nil
@@ -7174,14 +7049,10 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		}
 		outcome.resolved += n
 		outcome.unresolved += len(scalaIDs) - n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if _, owned := scalaIDs[target.edgeID]; owned {
-				continue
-			}
-			remaining = append(remaining, target)
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			_, owned := scalaIDs[target.edgeID]
+			return owned
+		})
 	}
 	// Dart likewise; the Go-side twin of dartScopeVetoSQL.
 	dartIDs := make(map[int64]struct{})
@@ -7197,14 +7068,10 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 		}
 		outcome.resolved += n
 		outcome.unresolved += len(dartIDs) - n
-		remaining = targets[:0]
-		for _, target := range targets {
-			if _, owned := dartIDs[target.edgeID]; owned {
-				continue
-			}
-			remaining = append(remaining, target)
-		}
-		targets = remaining
+		targets = removeOwnedTargets(targets, func(target edgeTarget) bool {
+			_, owned := dartIDs[target.edgeID]
+			return owned
+		})
 	}
 	if len(targets) == 0 {
 		return outcome, nil

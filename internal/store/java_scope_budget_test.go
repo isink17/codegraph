@@ -90,6 +90,38 @@ func TestJavaScopeScopedPassStaysInVariableBudget(t *testing.T) {
 	}
 }
 
+func TestScopedFileIDsPreservesJavaLegacyPredicate(t *testing.T) {
+	ctx := context.Background()
+	s, repo := openBudgetStore(t)
+	file, err := insertTestFileLang(ctx, s, repo.ID, "Caller.java", "java")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM file_scope_evidence WHERE repo_id=? AND file_id=?`, repo.ID, file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO file_scope_evidence(repo_id,file_id,language) VALUES(?,?,?)`,
+		repo.ID, file, "java"); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[int64]struct{}{file: {}}
+	java, err := scopedFileIDs(ctx, s.db, repo.ID, "java", ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kotlin, err := scopedFileIDs(ctx, s.db, repo.ID, "kotlin", ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := java[file]; !ok {
+		t.Fatalf("java scope lost legacy repo/file evidence: %v", java)
+	}
+	if _, ok := kotlin[file]; ok {
+		t.Fatalf("kotlin scope accepted mismatched evidence: %v", kotlin)
+	}
+}
+
 // TestJavaScopeScopedPassMatchesFullPass compares the batched scoped pass with
 // the unfiltered pass over the same fixture.
 func TestJavaScopeScopedPassMatchesFullPass(t *testing.T) {
