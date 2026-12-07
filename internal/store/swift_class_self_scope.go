@@ -100,6 +100,49 @@ func swiftInheritedTrailingCandidate(call swiftSelfCallShape, candidate swiftInh
 	return true
 }
 
+// swiftInheritedLoadCandidates loads one pass's exact owner/name/signature
+// keys. The temporary table is deliberately rebuilt per pass: earlier passes
+// may change unresolved-edge state.
+func swiftInheritedLoadCandidates(ctx context.Context, q javaQuery, repoID int64, keys map[string][]any, instanceOnly bool) ([]swiftInheritedSelfCandidate, error) {
+	if _, err := q.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_swift_inherited_self_candidates(file_id INTEGER NOT NULL,owner TEXT NOT NULL,name TEXT NOT NULL,signature TEXT NOT NULL,PRIMARY KEY(file_id,owner,name,signature)) WITHOUT ROWID`); err != nil {
+		return nil, err
+	}
+	defer q.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_swift_inherited_self_candidates`)
+	if _, err := q.ExecContext(ctx, `DELETE FROM tmp_swift_inherited_self_candidates`); err != nil {
+		return nil, err
+	}
+	ordered := make([]string, 0, len(keys))
+	for key := range keys {
+		ordered = append(ordered, key)
+	}
+	sort.Strings(ordered)
+	rows := make([][]any, 0, len(ordered))
+	for _, key := range ordered {
+		rows = append(rows, keys[key])
+	}
+	if err := sqliteBatchedValuesExec(ctx, q, `INSERT INTO tmp_swift_inherited_self_candidates(file_id,owner,name,signature) VALUES `, "(?,?,?,?)", nil, rows); err != nil {
+		return nil, err
+	}
+	var candidates []swiftInheritedSelfCandidate
+	instanceFilter := 0
+	if instanceOnly {
+		instanceFilter = 1
+	}
+	err := sqliteBatchedQuery(ctx, q, `SELECT s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.is_static,s.arity_min,s.arity_max,`+swiftDeclarationFactsAggregates+`
+		FROM symbols s JOIN tmp_swift_inherited_self_candidates c ON c.file_id=s.file_id AND c.owner=s.container_name AND c.name=s.name AND (c.signature='' OR c.signature=s.signature)
+		JOIN files f ON f.id=s.file_id LEFT JOIN `+swiftDeclarationFactsBySymbol+` d ON d.symbol_id=s.id
+		WHERE s.repo_id=? AND s.language='swift' AND f.is_deleted=0 AND s.kind='function' AND (?=0 OR s.is_static=0)
+		GROUP BY s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.kind,s.is_static,s.arity_min,s.arity_max`, "", []any{repoID, repoID, instanceFilter}, nil, false, func(rows *sql.Rows) error {
+		var c swiftInheritedSelfCandidate
+		if err := rows.Scan(&c.id, &c.file, &c.name, &c.owner, &c.sig, &c.visibility, &c.static, &c.arityMin, &c.arityMax, &c.dispatchFacts, &c.finalFacts, &c.dispatchMin, &c.dispatchMax); err != nil {
+			return err
+		}
+		candidates = append(candidates, c)
+		return nil
+	})
+	return candidates, err
+}
+
 // resolveSwiftClassSelf is deliberately separate from value-type self scope:
 // finality and a complete absence of active ancestry/conformance evidence are
 // proofs this resolver alone owns.
@@ -837,38 +880,8 @@ func (s *Store) resolveSwiftClassSelfInheritedFinalMethod(ctx context.Context, q
 		childKey := swiftCandidateKey(p.edge.owner, shape.method, signature, 0) + "\x00" + strconv.FormatInt(p.edge.file, 10)
 		keys[childKey] = []any{p.edge.file, p.edge.owner, shape.method, signature}
 	}
-	if _, err := q.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_swift_inherited_self_candidates(file_id INTEGER NOT NULL,owner TEXT NOT NULL,name TEXT NOT NULL,signature TEXT NOT NULL,PRIMARY KEY(file_id,owner,name,signature)) WITHOUT ROWID`); err != nil {
-		return 0, err
-	}
-	defer q.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_swift_inherited_self_candidates`)
-	if _, err := q.ExecContext(ctx, `DELETE FROM tmp_swift_inherited_self_candidates`); err != nil {
-		return 0, err
-	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
-		ordered = append(ordered, key)
-	}
-	sort.Strings(ordered)
-	rows := make([][]any, 0, len(ordered))
-	for _, key := range ordered {
-		rows = append(rows, keys[key])
-	}
-	if err := sqliteBatchedValuesExec(ctx, q, `INSERT INTO tmp_swift_inherited_self_candidates(file_id,owner,name,signature) VALUES `, "(?,?,?,?)", nil, rows); err != nil {
-		return 0, err
-	}
-	var candidates []swiftInheritedSelfCandidate
-	if err := sqliteBatchedQuery(ctx, q, `SELECT s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.is_static,s.arity_min,s.arity_max,`+swiftDeclarationFactsAggregates+`
-		FROM symbols s JOIN tmp_swift_inherited_self_candidates c ON c.file_id=s.file_id AND c.owner=s.container_name AND c.name=s.name AND (c.signature='' OR c.signature=s.signature)
-		JOIN files f ON f.id=s.file_id LEFT JOIN `+swiftDeclarationFactsBySymbol+` d ON d.symbol_id=s.id
-		WHERE s.repo_id=? AND s.language='swift' AND f.is_deleted=0 AND s.kind='function' AND s.is_static=0
-		GROUP BY s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.kind,s.is_static,s.arity_min,s.arity_max`, "", []any{repoID, repoID}, nil, false, func(rows *sql.Rows) error {
-		var c swiftInheritedSelfCandidate
-		if err := rows.Scan(&c.id, &c.file, &c.name, &c.owner, &c.sig, &c.visibility, &c.static, &c.arityMin, &c.arityMax, &c.dispatchFacts, &c.finalFacts, &c.dispatchMin, &c.dispatchMax); err != nil {
-			return err
-		}
-		candidates = append(candidates, c)
-		return nil
-	}); err != nil {
+	candidates, err := swiftInheritedLoadCandidates(ctx, q, repoID, keys, true)
+	if err != nil {
 		return 0, err
 	}
 
@@ -1071,38 +1084,8 @@ func (s *Store) resolveSwiftClassSelfInheritedStaticMethod(ctx context.Context, 
 			keys[key] = []any{p.edge.file, owner, shape.method, sig}
 		}
 	}
-	if _, err := q.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_swift_inherited_static_self_candidates(file_id INTEGER NOT NULL,owner TEXT NOT NULL,name TEXT NOT NULL,signature TEXT NOT NULL,PRIMARY KEY(file_id,owner,name,signature)) WITHOUT ROWID`); err != nil {
-		return 0, err
-	}
-	defer q.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_swift_inherited_static_self_candidates`)
-	if _, err := q.ExecContext(ctx, `DELETE FROM tmp_swift_inherited_static_self_candidates`); err != nil {
-		return 0, err
-	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
-		ordered = append(ordered, key)
-	}
-	sort.Strings(ordered)
-	rows := make([][]any, 0, len(ordered))
-	for _, key := range ordered {
-		rows = append(rows, keys[key])
-	}
-	if err := sqliteBatchedValuesExec(ctx, q, `INSERT INTO tmp_swift_inherited_static_self_candidates(file_id,owner,name,signature) VALUES `, "(?,?,?,?)", nil, rows); err != nil {
-		return 0, err
-	}
-	var candidates []swiftInheritedSelfCandidate
-	if err := sqliteBatchedQuery(ctx, q, `SELECT s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.is_static,s.arity_min,s.arity_max,`+swiftDeclarationFactsAggregates+`
-		FROM symbols s JOIN tmp_swift_inherited_static_self_candidates c ON c.file_id=s.file_id AND c.owner=s.container_name AND c.name=s.name AND (c.signature='' OR c.signature=s.signature)
-		JOIN files f ON f.id=s.file_id LEFT JOIN `+swiftDeclarationFactsBySymbol+` d ON d.symbol_id=s.id
-		WHERE s.repo_id=? AND s.language='swift' AND f.is_deleted=0 AND s.kind='function'
-		GROUP BY s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.kind,s.is_static,s.arity_min,s.arity_max`, "", []any{repoID, repoID}, nil, false, func(rows *sql.Rows) error {
-		var c swiftInheritedSelfCandidate
-		if err := rows.Scan(&c.id, &c.file, &c.name, &c.owner, &c.sig, &c.visibility, &c.static, &c.arityMin, &c.arityMax, &c.dispatchFacts, &c.finalFacts, &c.dispatchMin, &c.dispatchMax); err != nil {
-			return err
-		}
-		candidates = append(candidates, c)
-		return nil
-	}); err != nil {
+	candidates, err := swiftInheritedLoadCandidates(ctx, q, repoID, keys, false)
+	if err != nil {
 		return 0, err
 	}
 	blockers, err := swiftInheritedStaticLoadBlockers(ctx, q, repoID, owners)
@@ -1291,38 +1274,8 @@ func (s *Store) resolveSwiftClassSelfInheritedFinalClassMethod(ctx context.Conte
 			keys[key] = []any{p.edge.file, owner, shape.method, sig}
 		}
 	}
-	if _, err := q.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS tmp_swift_inherited_final_class_candidates(file_id INTEGER NOT NULL,owner TEXT NOT NULL,name TEXT NOT NULL,signature TEXT NOT NULL,PRIMARY KEY(file_id,owner,name,signature)) WITHOUT ROWID`); err != nil {
-		return 0, err
-	}
-	defer q.ExecContext(ctx, `DROP TABLE IF EXISTS temp.tmp_swift_inherited_final_class_candidates`)
-	if _, err := q.ExecContext(ctx, `DELETE FROM tmp_swift_inherited_final_class_candidates`); err != nil {
-		return 0, err
-	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
-		ordered = append(ordered, key)
-	}
-	sort.Strings(ordered)
-	rows := make([][]any, 0, len(ordered))
-	for _, key := range ordered {
-		rows = append(rows, keys[key])
-	}
-	if err := sqliteBatchedValuesExec(ctx, q, `INSERT INTO tmp_swift_inherited_final_class_candidates(file_id,owner,name,signature) VALUES `, "(?,?,?,?)", nil, rows); err != nil {
-		return 0, err
-	}
-	var candidates []swiftInheritedSelfCandidate
-	if err := sqliteBatchedQuery(ctx, q, `SELECT s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.is_static,s.arity_min,s.arity_max,`+swiftDeclarationFactsAggregates+`
-		FROM symbols s JOIN tmp_swift_inherited_final_class_candidates c ON c.file_id=s.file_id AND c.owner=s.container_name AND c.name=s.name AND (c.signature='' OR c.signature=s.signature)
-		JOIN files f ON f.id=s.file_id LEFT JOIN `+swiftDeclarationFactsBySymbol+` d ON d.symbol_id=s.id
-		WHERE s.repo_id=? AND s.language='swift' AND f.is_deleted=0 AND s.kind='function'
-		GROUP BY s.id,s.file_id,s.name,s.container_name,s.signature,s.visibility,s.kind,s.is_static,s.arity_min,s.arity_max`, "", []any{repoID, repoID}, nil, false, func(rows *sql.Rows) error {
-		var c swiftInheritedSelfCandidate
-		if err := rows.Scan(&c.id, &c.file, &c.name, &c.owner, &c.sig, &c.visibility, &c.static, &c.arityMin, &c.arityMax, &c.dispatchFacts, &c.finalFacts, &c.dispatchMin, &c.dispatchMax); err != nil {
-			return err
-		}
-		candidates = append(candidates, c)
-		return nil
-	}); err != nil {
+	candidates, err := swiftInheritedLoadCandidates(ctx, q, repoID, keys, false)
+	if err != nil {
 		return 0, err
 	}
 	blockers, err := swiftInheritedStaticLoadBlockers(ctx, q, repoID, owners)
