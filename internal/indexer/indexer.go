@@ -70,6 +70,14 @@ type fileResult struct {
 	parseDur   time.Duration
 }
 
+type scanRepositoryMetadata struct {
+	composer        phpComposerPSR4Discovery
+	composerChanged bool
+	swiftModules    swiftModuleMap
+	goModules       []store.GoModuleEvidence
+	manifestChanged bool
+}
+
 func New(s *store.Store, registry *parser.Registry, embedder embedding.Embedder) *Indexer {
 	if embedder == nil {
 		embedder = embedding.NewNoop()
@@ -119,6 +127,40 @@ func languagesForCandidatePaths(repoRoot string, paths, include, exclude []strin
 		}
 	}
 	return languages
+}
+
+// discoverScanRepositoryMetadata gathers repository-level facts used by both
+// candidate planning and file processing. Store fingerprints are read in the
+// same order as discovery; callers decide how a changed fingerprint affects
+// the scan plan.
+func discoverScanRepositoryMetadata(ctx context.Context, s *store.Store, repoRoot string, repoID int64) (scanRepositoryMetadata, error) {
+	composer, err := discoverPHPComposerPSR4(repoRoot)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	previousComposerFingerprint, composerFingerprintKnown, err := s.PHPComposerPSR4Fingerprint(ctx, repoID)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	swiftModules, err := discoverSwiftModules(repoRoot)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	goModules, err := store.DiscoverGoModuleEvidence(repoRoot)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	previousFingerprint, fingerprintKnown, err := s.SwiftPMManifestFingerprint(ctx, repoID)
+	if err != nil {
+		return scanRepositoryMetadata{}, err
+	}
+	return scanRepositoryMetadata{
+		composer:        composer,
+		composerChanged: !composerFingerprintKnown || previousComposerFingerprint != composer.Fingerprint,
+		swiftModules:    swiftModules,
+		goModules:       goModules,
+		manifestChanged: !fingerprintKnown || previousFingerprint != swiftModules.fingerprint,
+	}, nil
 }
 
 func (i *Indexer) Index(ctx context.Context, opts Options) (store.ScanSummary, error) {
@@ -198,28 +240,15 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// Read before any later step rewrites candidatePaths (manifest change,
 	// profile expansion): it is the caller's request, not the expanded plan.
 	fullIndexRequest := len(candidatePaths) == 0 && scanKind != "update"
-	composer, err := discoverPHPComposerPSR4(opts.RepoRoot)
+	metadata, err := discoverScanRepositoryMetadata(ctx, i.store, opts.RepoRoot, repo.ID)
 	if err != nil {
 		return store.ScanSummary{}, err
 	}
-	previousComposerFingerprint, composerFingerprintKnown, err := i.store.PHPComposerPSR4Fingerprint(ctx, repo.ID)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	composerChanged := !composerFingerprintKnown || previousComposerFingerprint != composer.Fingerprint
-	swiftModules, err := discoverSwiftModules(opts.RepoRoot)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	goModules, err := store.DiscoverGoModuleEvidence(opts.RepoRoot)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	previousFingerprint, fingerprintKnown, err := i.store.SwiftPMManifestFingerprint(ctx, repo.ID)
-	if err != nil {
-		return store.ScanSummary{}, err
-	}
-	manifestChanged := !fingerprintKnown || previousFingerprint != swiftModules.fingerprint
+	composer := metadata.composer
+	composerChanged := metadata.composerChanged
+	swiftModules := metadata.swiftModules
+	goModules := metadata.goModules
+	manifestChanged := metadata.manifestChanged
 	if manifestChanged {
 		candidatePaths = nil
 	}
