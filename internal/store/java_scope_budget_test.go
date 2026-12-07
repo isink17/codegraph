@@ -106,6 +106,19 @@ func TestScopedFileIDsPreservesJavaLegacyPredicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := map[int64]struct{}{file: {}}
+	other, err := insertTestFileLang(ctx, s, repo.ID, "Mismatched.java", "java")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM file_scope_evidence WHERE repo_id=? AND file_id=?`, repo.ID, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO file_scope_evidence(repo_id,file_id,language) VALUES(?,?,?)`,
+		repo.ID, other, "kotlin"); err != nil {
+		t.Fatal(err)
+	}
+	ids[other] = struct{}{}
 	java, err := scopedFileIDs(ctx, s.db, repo.ID, "java", ids)
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +129,9 @@ func TestScopedFileIDsPreservesJavaLegacyPredicate(t *testing.T) {
 	}
 	if _, ok := java[file]; !ok {
 		t.Fatalf("java scope lost legacy repo/file evidence: %v", java)
+	}
+	if _, ok := java[other]; !ok {
+		t.Fatalf("java scope lost legacy mismatched-language evidence: %v", java)
 	}
 	if _, ok := kotlin[file]; ok {
 		t.Fatalf("kotlin scope accepted mismatched evidence: %v", kotlin)

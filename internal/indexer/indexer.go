@@ -498,19 +498,13 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	results := make(chan fileResult, workerCount*2)
 	producerErr := make(chan error, 1)
 	walkStart := time.Now()
-	missingCap := len(candidatePaths)
-	if missingCap > 128 {
-		missingCap = 128
-	}
-	missingCandidatePaths := make([]string, 0, missingCap)
+	var missingCandidatePaths []string
 
 	go func() {
 		defer close(tasks)
 		missing, err := produceFileTasks(ctxRun, opts.RepoRoot, candidatePaths, pathScoped, opts.Include, opts.Exclude, i.registry, swiftModules, manifestChanged, tasks)
 		missingCandidatePaths = missing
 		producerErr <- err
-		return
-
 	}()
 
 	var wg sync.WaitGroup

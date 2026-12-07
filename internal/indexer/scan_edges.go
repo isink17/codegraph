@@ -20,6 +20,7 @@ func (i *Indexer) resolveScanEdges(
 	summary *store.ScanSummary,
 ) (bool, error) {
 	repoWideResolve := false
+	// Deletion-only scans must dispatch removed names even with no changed path.
 	if len(changes.changedPaths) == 0 && len(changes.removedNames) == 0 && !semanticTransition && !repairGraph {
 		summary.ResolveMS = 0
 		summary.ResolveMode = "none"

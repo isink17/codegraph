@@ -27,6 +27,7 @@ func newScanChanges(incrementalResolve bool) scanChanges {
 
 func (c *scanChanges) addParsed(path string, parsed graph.ParsedFile) {
 	c.changedPaths[path] = struct{}{}
+	// Keep old and new names together: either side can change edge uniqueness.
 	for _, sym := range parsed.Symbols {
 		if sym.Name == "" {
 			continue
@@ -37,6 +38,7 @@ func (c *scanChanges) addParsed(path string, parsed graph.ParsedFile) {
 		}
 	}
 	for _, fact := range parsed.Scope.Imports {
+		// Scope-only files still invalidate bindings without declaring symbols.
 		if name := scopeEvidenceInvalidationName(fact); name != "" {
 			c.changedNames[name] = struct{}{}
 		}
@@ -73,10 +75,19 @@ func (c *scanChanges) addRemovedNames(names []string) {
 }
 
 func (c *scanChanges) pathsAndNames() ([]string, []string) {
+	paths := c.paths()
+	return paths, c.names()
+}
+
+func (c *scanChanges) paths() []string {
 	paths := make([]string, 0, len(c.changedPaths))
 	for path := range c.changedPaths {
 		paths = append(paths, path)
 	}
+	return paths
+}
+
+func (c *scanChanges) names() []string {
 	names := make([]string, 0, len(c.changedNames)+len(c.removedNames))
 	for name := range c.changedNames {
 		names = append(names, name)
@@ -86,5 +97,5 @@ func (c *scanChanges) pathsAndNames() ([]string, []string) {
 			names = append(names, name)
 		}
 	}
-	return paths, names
+	return names
 }

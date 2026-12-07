@@ -46,6 +46,7 @@ func (i *Indexer) finalizeFilePresence(
 		summary.FilesDeleted += deleted
 	}
 	if summary.FilesDeleted > 0 {
+		// Read deleted names before purge: deletion can change repo-wide uniqueness.
 		removed, err := i.store.PreviousSymbolNamesForDeletedInScan(ctx, repoID, scanID)
 		if err != nil {
 			return err
@@ -61,11 +62,12 @@ func (i *Indexer) finalizeFilePresence(
 		}
 	}
 	if summary.FilesDeleted > 0 || retiredFiles > 0 {
+		// Retirement can expose stale type-scope evidence; revalidate before resolve.
 		if err := i.store.RevalidateTypeScopeAfterDeletion(ctx, repoID); err != nil {
 			return err
 		}
 	}
-	dependencyPaths, _ := changes.pathsAndNames()
+	dependencyPaths := changes.paths()
 	_, err := i.store.RebuildJVMTypeDependencies(ctx, repoID, dependencyPaths)
 	return err
 }
