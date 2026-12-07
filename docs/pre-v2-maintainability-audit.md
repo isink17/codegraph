@@ -56,6 +56,20 @@ on macOS arm64 (Apple M3 Pro), balanced SQLite profile, 200-file fixture:
 This is a candidate baseline, not an optimization claim. Future comparisons
 must use the same fixture, driver, profile, architecture, and benchmark command.
 
+## Race validation
+
+Focused race coverage for the changed import paths passed:
+
+- store: 3 tests;
+- indexer: 3 tests.
+
+The broader `go test -race ./internal/indexer ./internal/store ./internal/watcher`
+run reached 1,203 tests but timed out at the configured 10-minute package limit
+in indexer and store. The output showed the existing large SQLite fixture path
+(`TestNeighborPagingIsGlobalAcrossBatches`) still active at timeout. This is
+recorded as incomplete/known evidence, not PASS and not attributed to the
+mechanical extraction.
+
 ## Explicitly not reviewed yet
 
 All other handwritten production, test, tool, script, documentation, migration,
