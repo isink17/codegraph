@@ -6716,6 +6716,7 @@ func setToSlice(set map[string]struct{}) []string {
 	for name := range set {
 		out = append(out, name)
 	}
+	slices.Sort(out)
 	return out
 }
 

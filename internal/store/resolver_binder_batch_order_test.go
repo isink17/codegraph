@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+func TestSetToSliceIsSorted(t *testing.T) {
+	got := setToSlice(map[string]struct{}{"z": {}, "a": {}, "m": {}})
+	if want := []string{"a", "m", "z"}; !slices.Equal(got, want) {
+		t.Fatalf("setToSlice = %v, want %v", got, want)
+	}
+}
+
 // The Go binder narrows its batch in place, once per language pass. A batch
 // in which every pass drops something, with the generically bound edges in
 // every position, must decide each edge the same way whatever the order: an
