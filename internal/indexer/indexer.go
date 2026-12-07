@@ -103,17 +103,17 @@ func languageAllowed(allowed []string, language string) bool {
 }
 
 func (i *Indexer) Index(ctx context.Context, opts Options) (store.ScanSummary, error) {
-	return i.run(ctx, opts)
+	return i.runScan(ctx, opts)
 }
 
 func (i *Indexer) Update(ctx context.Context, opts Options) (store.ScanSummary, error) {
 	if opts.ScanKind == "" {
 		opts.ScanKind = "update"
 	}
-	return i.run(ctx, opts)
+	return i.runScan(ctx, opts)
 }
 
-func (i *Indexer) run(ctx context.Context, opts Options) (store.ScanSummary, error) {
+func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary, error) {
 	// Deliberately the first statement in the run: Options.Paths is
 	// caller-controlled, and a candidate that escapes RepoRoot must be refused
 	// before this repository's config is read, before its repo row is touched,

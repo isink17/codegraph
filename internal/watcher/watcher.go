@@ -317,7 +317,7 @@ func isWatcherConfigPath(rel string) bool {
 }
 
 func (w *Watcher) Run(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration) error {
-	return w.run(ctx, repoRoot, repoID, debounce, nil)
+	return w.runWatch(ctx, repoRoot, repoID, debounce, nil)
 }
 
 // RunWithReady behaves exactly like Run and additionally calls ready once,
@@ -328,10 +328,10 @@ func (w *Watcher) Run(ctx context.Context, repoRoot string, repoID int64, deboun
 // times and withholds readiness until it succeeds. Readiness never claims that
 // every OS event will be delivered or that the index is fresh.
 func (w *Watcher) RunWithReady(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration, ready func()) error {
-	return w.run(ctx, repoRoot, repoID, debounce, ready)
+	return w.runWatch(ctx, repoRoot, repoID, debounce, ready)
 }
 
-func (w *Watcher) run(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration, ready func()) error {
+func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration, ready func()) error {
 	for _, c := range []*atomic.Int64{
 		&w.eventsSeen, &w.eventsIgnored, &w.eventsIgnoredDir, &w.eventsIgnoredChmod,
 		&w.flushSignals, &w.coalescedSignals, &w.flushRuns, &w.flushErrors, &w.flushNoop,
