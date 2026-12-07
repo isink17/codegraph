@@ -776,3 +776,17 @@ func TestRustModuleResolutionKeepsBackslashDeclaringFileAsData(t *testing.T) {
 		t.Fatalf("crate_a/src/x/y/foo.rs crate_root=%q, want unproven", roots["crate_a/src/x/y/foo.rs"])
 	}
 }
+
+func TestBuildRustModuleGraph(t *testing.T) {
+	files := map[int64]rustScopeFile{
+		1: {id: 1, path: "src/lib.rs", module: "crate"},
+		2: {id: 2, path: "src/child.rs", module: "crate::child"},
+	}
+	graph := buildRustModuleGraph(files, []rustScopeModule{{file: 1, owner: "crate", name: "child", external: "child"}}, conventionalRustRoot)
+	if got := graph.rootOfFile[2]; got != "src/lib.rs" {
+		t.Fatalf("child root = %q, want %q", got, "src/lib.rs")
+	}
+	if got := graph.moduleFiles["src/lib.rs\x00crate::child"]; len(got) != 1 || got[0] != 2 {
+		t.Fatalf("child module members = %v, want [2]", got)
+	}
+}
