@@ -23,7 +23,6 @@ import (
 	"github.com/isink17/codegraph/internal/graph"
 	"github.com/isink17/codegraph/internal/parser"
 	"github.com/isink17/codegraph/internal/parser/terraform"
-	"github.com/isink17/codegraph/internal/platform"
 	"github.com/isink17/codegraph/internal/store"
 )
 
@@ -507,106 +506,11 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 
 	go func() {
 		defer close(tasks)
-		if pathScoped {
-			for _, rel := range candidatePaths {
-				if shouldIgnorePath(rel, opts.Exclude) {
-					continue
-				}
-				if shouldSkipFile(rel, opts.Include, opts.Exclude) {
-					continue
-				}
-				abs := filepath.Join(opts.RepoRoot, rel)
-				info, err := candidateFileInfo(abs)
-				if err != nil && !os.IsNotExist(err) {
-					producerErr <- err
-					return
-				}
-				// A candidate the full walk would skip is retired like a
-				// missing one, so both scans leave the same graph behind.
-				if info == nil {
-					missingCandidatePaths = append(missingCandidatePaths, rel)
-					continue
-				}
-				adapter := i.registry.AdapterFor(rel)
-				language := ""
-				if adapter != nil {
-					language = adapter.Language()
-				}
-				task := fileTask{
-					path:         abs,
-					rel:          rel,
-					info:         info,
-					adapter:      adapter,
-					language:     language,
-					swiftModule:  swiftModules.moduleFor(rel),
-					swiftPackage: swiftModules.packageFor(rel),
-					swiftProject: manifestChanged,
-				}
-				select {
-				case tasks <- task:
-				case <-ctxRun.Done():
-					producerErr <- ctxRun.Err()
-					return
-				}
-			}
-			producerErr <- nil
-			return
-		}
+		missing, err := produceFileTasks(ctxRun, opts.RepoRoot, candidatePaths, pathScoped, opts.Include, opts.Exclude, i.registry, swiftModules, manifestChanged, tasks)
+		missingCandidatePaths = missing
+		producerErr <- err
+		return
 
-		producerErr <- walkDir(opts.RepoRoot, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if path == opts.RepoRoot {
-				return nil
-			}
-			rel, err := filepath.Rel(opts.RepoRoot, path)
-			if err != nil {
-				return err
-			}
-			nativeRel := filepath.Clean(rel)
-			logicalRel, err := platform.NativeRelativeToLogical(nativeRel)
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && shouldSkipDir(logicalRel, opts.Exclude) {
-				return filepath.SkipDir
-			}
-			if d.IsDir() {
-				return nil
-			}
-			if shouldSkipFile(logicalRel, opts.Include, opts.Exclude) {
-				return nil
-			}
-			info, err := entryFileInfo(path, d)
-			if err != nil {
-				return err
-			}
-			if info == nil {
-				return nil
-			}
-			adapter := i.registry.AdapterFor(nativeRel)
-			language := ""
-			if adapter != nil {
-				language = adapter.Language()
-			}
-			task := fileTask{
-				path:         path,
-				rel:          logicalRel,
-				info:         info,
-				adapter:      adapter,
-				language:     language,
-				swiftModule:  swiftModules.moduleFor(logicalRel),
-				swiftPackage: swiftModules.packageFor(logicalRel),
-				swiftProject: manifestChanged,
-			}
-			select {
-			case tasks <- task:
-				return nil
-			case <-ctxRun.Done():
-				return ctxRun.Err()
-			}
-		})
 	}()
 
 	var wg sync.WaitGroup
