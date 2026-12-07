@@ -196,6 +196,12 @@ removes map-iteration order from candidate selection inputs without changing
 candidate membership; `TestSetToSliceIsSorted` and batch-order regression tests
 passed.
 
+`classify.nameUsedAsMember` no longer constructs a three-element accessor slice
+for each unresolved-edge classification. It now performs the same three direct
+substring checks. The change removes one per-call slice construction at the
+hot helper; classify tests (95) passed. This is a source-level allocation
+reduction, not a broad runtime benchmark claim.
+
 `insertParsedFileGraph` now delegates file identity and Rust lexical-scope
 fact persistence to `insertParsedFileScopeEvidence`. The extraction keeps the
 caller-owned `*sql.Tx`, insertion order, batching, and error propagation
