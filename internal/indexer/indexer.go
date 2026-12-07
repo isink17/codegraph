@@ -23,7 +23,6 @@ import (
 	"github.com/isink17/codegraph/internal/graph"
 	"github.com/isink17/codegraph/internal/parser"
 	"github.com/isink17/codegraph/internal/parser/terraform"
-	"github.com/isink17/codegraph/internal/platform"
 	"github.com/isink17/codegraph/internal/store"
 )
 
@@ -499,114 +498,13 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	results := make(chan fileResult, workerCount*2)
 	producerErr := make(chan error, 1)
 	walkStart := time.Now()
-	missingCap := len(candidatePaths)
-	if missingCap > 128 {
-		missingCap = 128
-	}
-	missingCandidatePaths := make([]string, 0, missingCap)
+	var missingCandidatePaths []string
 
 	go func() {
 		defer close(tasks)
-		if pathScoped {
-			for _, rel := range candidatePaths {
-				if shouldIgnorePath(rel, opts.Exclude) {
-					continue
-				}
-				if shouldSkipFile(rel, opts.Include, opts.Exclude) {
-					continue
-				}
-				abs := filepath.Join(opts.RepoRoot, rel)
-				info, err := candidateFileInfo(abs)
-				if err != nil && !os.IsNotExist(err) {
-					producerErr <- err
-					return
-				}
-				// A candidate the full walk would skip is retired like a
-				// missing one, so both scans leave the same graph behind.
-				if info == nil {
-					missingCandidatePaths = append(missingCandidatePaths, rel)
-					continue
-				}
-				adapter := i.registry.AdapterFor(rel)
-				language := ""
-				if adapter != nil {
-					language = adapter.Language()
-				}
-				task := fileTask{
-					path:         abs,
-					rel:          rel,
-					info:         info,
-					adapter:      adapter,
-					language:     language,
-					swiftModule:  swiftModules.moduleFor(rel),
-					swiftPackage: swiftModules.packageFor(rel),
-					swiftProject: manifestChanged,
-				}
-				select {
-				case tasks <- task:
-				case <-ctxRun.Done():
-					producerErr <- ctxRun.Err()
-					return
-				}
-			}
-			producerErr <- nil
-			return
-		}
-
-		producerErr <- walkDir(opts.RepoRoot, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if path == opts.RepoRoot {
-				return nil
-			}
-			rel, err := filepath.Rel(opts.RepoRoot, path)
-			if err != nil {
-				return err
-			}
-			nativeRel := filepath.Clean(rel)
-			logicalRel, err := platform.NativeRelativeToLogical(nativeRel)
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && shouldSkipDir(logicalRel, opts.Exclude) {
-				return filepath.SkipDir
-			}
-			if d.IsDir() {
-				return nil
-			}
-			if shouldSkipFile(logicalRel, opts.Include, opts.Exclude) {
-				return nil
-			}
-			info, err := entryFileInfo(path, d)
-			if err != nil {
-				return err
-			}
-			if info == nil {
-				return nil
-			}
-			adapter := i.registry.AdapterFor(nativeRel)
-			language := ""
-			if adapter != nil {
-				language = adapter.Language()
-			}
-			task := fileTask{
-				path:         path,
-				rel:          logicalRel,
-				info:         info,
-				adapter:      adapter,
-				language:     language,
-				swiftModule:  swiftModules.moduleFor(logicalRel),
-				swiftPackage: swiftModules.packageFor(logicalRel),
-				swiftProject: manifestChanged,
-			}
-			select {
-			case tasks <- task:
-				return nil
-			case <-ctxRun.Done():
-				return ctxRun.Err()
-			}
-		})
+		missing, err := produceFileTasks(ctxRun, opts.RepoRoot, candidatePaths, pathScoped, opts.Include, opts.Exclude, i.registry, swiftModules, manifestChanged, tasks)
+		missingCandidatePaths = missing
+		producerErr <- err
 	}()
 
 	var wg sync.WaitGroup
@@ -662,8 +560,6 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// does.
 	retiredFiles := 0
 	replaceBatch := make([]store.ReplaceFileGraphInput, 0, replaceBatchSize)
-	changedPathSet := make(map[string]struct{}, 64)
-	changedSymbolNameSet := make(map[string]struct{}, 256)
 	// Names the repository STOPS declaring in this run. Uniqueness is a
 	// repo-wide property, so removing a declaration can make an edge in an
 	// untouched file decidable, exactly as adding one can make it undecidable.
@@ -673,21 +569,8 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// Only collected for the incremental dispatch below: a full index resolves
 	// repo-wide and re-decides everything anyway, so the extra read would be
 	// pure cost.
-	removedSymbolNameSet := make(map[string]struct{}, 64)
 	incrementalResolve := !repairGraph && (pathScoped || scanKind == "update")
-	collectRemovedNames := func(paths []string) error {
-		if !incrementalResolve || len(paths) == 0 {
-			return nil
-		}
-		names, err := i.store.PreviousSymbolNamesForPaths(ctx, repo.ID, paths)
-		if err != nil {
-			return err
-		}
-		for _, name := range names {
-			removedSymbolNameSet[name] = struct{}{}
-		}
-		return nil
-	}
+	changes := newScanChanges(incrementalResolve)
 
 	var writeMetadataDur time.Duration
 	var writeReplaceDur time.Duration
@@ -726,7 +609,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 		for _, update := range *batch {
 			paths = append(paths, update.Path)
 		}
-		if err := collectRemovedNames(paths); err != nil {
+		if err := changes.collectRemovedNames(ctx, i.store, repo.ID, paths); err != nil {
 			return err
 		}
 		started := time.Now()
@@ -751,7 +634,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 			entered := !had || terraform.IsTerraformPath(path) && !terraform.IsTFVarsPath(path) &&
 				prev.ParseState != store.ParseStateFailed && prev.ParseState != store.ParseStateOversize
 			if retired > 0 || entered {
-				changedPathSet[path] = struct{}{}
+				changes.changedPaths[path] = struct{}{}
 			}
 		}
 		retiredFiles += retired
@@ -788,7 +671,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 		for _, input := range replaceBatch {
 			replacedPaths = append(replacedPaths, input.Path)
 		}
-		if err := collectRemovedNames(replacedPaths); err != nil {
+		if err := changes.collectRemovedNames(ctx, i.store, repo.ID, replacedPaths); err != nil {
 			return err
 		}
 		started := time.Now()
@@ -916,31 +799,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 				ParserCallEdges:     replaceProfile.EmitsCallEdges,
 				ParserSemanticEpoch: replaceProfile.SemanticEpoch,
 			})
-			changedPathSet[res.task.rel] = struct{}{}
-			for _, sym := range res.parsed.Symbols {
-				if sym.Name == "" {
-					continue
-				}
-				changedSymbolNameSet[sym.Name] = struct{}{}
-				if sym.QualifiedName != "" {
-					changedSymbolNameSet[sym.QualifiedName] = struct{}{}
-				}
-			}
-			// Some scope evidence re-decides bindings without declaring any
-			// symbol: a file holding only `App::Service = Other` says a
-			// constant's identity moved and declares nothing at all. The names
-			// such evidence carries have to join the changed set or nothing
-			// downstream reconsiders the bindings it invalidates.
-			for _, fact := range res.parsed.Scope.Imports {
-				if name := scopeEvidenceInvalidationName(fact); name != "" {
-					changedSymbolNameSet[name] = struct{}{}
-				}
-			}
-			// A Kotlin JVM facade owns `Facade.member` spellings like a
-			// declaration, and its parts can live in other, unchanged files.
-			if name := res.parsed.Scope.JVMFacade.Class; name != "" {
-				changedSymbolNameSet[name] = struct{}{}
-			}
+			changes.addParsed(res.task.rel, res.parsed)
 			summary.FilesChanged++
 			summary.FilesIndexed++
 			updateLanguageCoverage(summary.LanguageCoverage, coverageLanguage, res.task.rel, store.LanguageCounts{Indexed: 1})
@@ -1043,81 +902,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 		return summary, i.failScan(ctx, scanID, summary, started, runErr)
 	}
 
-	if !pathScoped {
-		missingStarted := time.Now()
-		// Workers have joined and the walk succeeded. Compare active rows
-		// loaded for this scan with its presence facts; unchanged rows need no
-		// writes just to protect them from the deletion sweep.
-		missingPaths := make([]string, 0)
-		for rel := range existing {
-			if _, seen := seenPaths[rel]; !seen {
-				missingPaths = append(missingPaths, rel)
-			}
-		}
-		slices.Sort(missingPaths)
-		deleted, err := i.store.MarkFilesDeletedBatch(ctx, repo.ID, scanID, missingPaths)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		summary.MarkMissingMS = time.Since(missingStarted).Milliseconds()
-		summary.FilesDeleted = deleted
-	}
-	if len(missingCandidatePaths) > 0 {
-		deleted, err := i.store.MarkFilesDeletedBatch(ctx, repo.ID, scanID, missingCandidatePaths)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		summary.FilesDeleted += deleted
-	}
-
-	if summary.FilesDeleted > 0 {
-		// The purge below removes these files' symbols. Read the names they
-		// declared while the rows are still there: a deleted declaration changes
-		// uniqueness for edges in files this scan never looked at, and the only
-		// key those edges can be found by is the name.
-		//
-		// Unconditional, unlike the per-batch collection above: this is one
-		// query, and a run whose ONLY change is a deletion has no changed path
-		// to dispatch on, so without it the resolve below would be skipped
-		// entirely -- on a full index as well as on an update.
-		removed, err := i.store.PreviousSymbolNamesForDeletedInScan(ctx, repo.ID, scanID)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		for _, name := range removed {
-			removedSymbolNameSet[name] = struct{}{}
-		}
-		// A deleted path is evidence too, and a file that declared nothing has
-		// no name to be found by. See store.DeletedPathsInScan.
-		removedPaths, err := i.store.DeletedPathsInScan(ctx, repo.ID, scanID)
-		if err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-		for _, path := range removedPaths {
-			changedPathSet[path] = struct{}{}
-		}
-		if _, err := i.store.PurgeDeletedFileGraphsForScan(ctx, repo.ID, scanID); err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-	}
-
-	// A file that leaves the import index strands every binding that saw
-	// through it, and the changed-path passes below cannot find those files --
-	// no specifier resolves to it any more, so "the files that can see the
-	// changed file" finds nobody. Deletion is the obvious case; retirement is
-	// the same event, because a retired file's `file_imports` and
-	// scope evidence went with the rest of its graph. Both are rare next to
-	// saves. See store/resolver_type_scope.go.
-	if summary.FilesDeleted > 0 || retiredFiles > 0 {
-		if err := i.store.RevalidateTypeScopeAfterDeletion(ctx, repo.ID); err != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, err)
-		}
-	}
-	dependencyPaths := make([]string, 0, len(changedPathSet))
-	for path := range changedPathSet {
-		dependencyPaths = append(dependencyPaths, path)
-	}
-	if _, err := i.store.RebuildJVMTypeDependencies(ctx, repo.ID, dependencyPaths); err != nil {
+	if err := i.finalizeFilePresence(ctx, repo.ID, scanID, pathScoped, existing, seenPaths, missingCandidatePaths, retiredFiles, &summary, &changes); err != nil {
 		return summary, i.failScan(ctx, scanID, summary, started, err)
 	}
 
@@ -1137,85 +922,9 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// changed batch's introduced symbols for an incremental run.
 	// ---------------------------------------------------------------------
 	resolveStart := time.Now()
-	repoWideResolve := false
-
-	// A failed scan may have committed file hashes before relationship resolution.
-	// Unchanged bytes on the retry still need that unfinished second pass.
-	if len(changedPathSet) == 0 && len(removedSymbolNameSet) == 0 && !semanticTransition && !repairGraph {
-		summary.ResolveMS = 0
-		summary.ResolveMode = "none"
-	} else if incrementalResolve && !semanticTransition {
-		// For path-scoped updates (Options.Paths) and incremental update runs, limit edge
-		// resolution to the changed files. Full index runs still do repo-wide resolution.
-		changedPaths := make([]string, 0, len(changedPathSet))
-		for path := range changedPathSet {
-			changedPaths = append(changedPaths, path)
-		}
-		// Correctness: partial runs can introduce symbols that should resolve previously-unresolved
-		// edges in other files. Share own-module discovery across path and name passes.
-		var stats store.ResolveEdgesForNamesStats
-		if len(changedSymbolNameSet) > 0 || len(removedSymbolNameSet) > 0 {
-			// OLD union NEW. A declaration arriving under a name and a
-			// declaration leaving it are the same event to the resolver -- the
-			// name's candidate population changed -- and a rename is both at
-			// once, so feeding only one side leaves half of every rename stale.
-			names := make([]string, 0, len(changedSymbolNameSet)+len(removedSymbolNameSet))
-			for name := range changedSymbolNameSet {
-				names = append(names, name)
-			}
-			for name := range removedSymbolNameSet {
-				if _, alsoNew := changedSymbolNameSet[name]; alsoNew {
-					continue
-				}
-				names = append(names, name)
-			}
-			crossStart := time.Now()
-			stats, err = i.store.ResolveEdgesForPathsAndNames(ctx, repo.ID, changedPaths, names)
-			if err != nil {
-				return summary, i.failScan(ctx, scanID, summary, started, err)
-			}
-			summary.ResolveMode = "paths+names"
-			summary.ResolveCrossFileMS = time.Since(crossStart).Milliseconds()
-		} else {
-			if _, err := i.store.ResolveEdgesForPathsAndNames(ctx, repo.ID, changedPaths, nil); err != nil {
-				return summary, i.failScan(ctx, scanID, summary, started, err)
-			}
-			summary.ResolveMode = "paths"
-		}
-		if stats != (store.ResolveEdgesForNamesStats{}) {
-			summary.ResolveCrossFile = &stats
-			summary.ResolveCrossFileTargets = stats.TargetsSelected
-		}
-	} else {
-		// The policy markers of the stale languages commit with the edges they
-		// certify.
-		if _, resolveErr := i.store.ResolveEdgesRecordingPolicies(ctx, repo.ID, policyStale); resolveErr != nil {
-			return summary, i.failScan(ctx, scanID, summary, started, resolveErr)
-		}
-		summary.ResolveMode = "repo"
-		repoWideResolve = true
-	}
-	// A repo-wide resolve has just decided every edge with this binary and
-	// recorded the policy in the same transaction. Any other mode decided only
-	// the changed slice; the stale languages' unchanged edges are decided again
-	// here, without parsing, in one transaction with their reference identities
-	// and marker.
-	if len(policyStale) > 0 {
-		if !repoWideResolve {
-			policyStart := time.Now()
-			err := i.store.RedecideResolverPolicies(ctx, repo.ID, policyStale)
-			if summary.ResolveMode == "none" {
-				summary.ResolveMode = "resolver_policy"
-			} else {
-				summary.ResolveMode += "+resolver_policy"
-			}
-			if err != nil {
-				return summary, i.failScan(ctx, scanID, summary, started, err)
-			}
-			summary.ResolverPolicyMS = time.Since(policyStart).Milliseconds()
-			summary.ResolveMS = time.Since(resolveStart).Milliseconds()
-		}
-		summary.ResolverPolicyLanguages = policyStale
+	repoWideResolve, err := i.resolveScanEdges(ctx, repo.ID, &changes, semanticTransition, repairGraph, incrementalResolve, policyStale, resolveStart, &summary)
+	if err != nil {
+		return summary, i.failScan(ctx, scanID, summary, started, err)
 	}
 	xlangCurrent, err = i.store.CrossLanguageLinksCurrent(ctx, repo.ID)
 	if err != nil {
@@ -1225,7 +934,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// replacement, retirement, or deletion clears the durable currentness marker
 	// in the same store transaction; an absent marker also covers legacy
 	// databases and incomplete prior scans.
-	if repairGraph || !xlangCurrent || len(changedPathSet) > 0 || pathScoped {
+	if repairGraph || !xlangCurrent || len(changes.changedPaths) > 0 || pathScoped {
 		var resolveErr error
 		shouldResolve := repairGraph || scanKind != "update" || !pathScoped
 		if !shouldResolve && len(candidatePaths) > 0 {
@@ -1248,7 +957,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// its tests were bound to) and unconditionally on a full `index` run.
 	// Only a no-op incremental update skips
 	// it, keeping watch loops cheap.
-	if repairGraph || scanKind != "update" || len(changedPathSet) > 0 || summary.FilesDeleted > 0 {
+	if repairGraph || scanKind != "update" || len(changes.changedPaths) > 0 || summary.FilesDeleted > 0 {
 		testLinkStart := time.Now()
 		testLinkStats, resolveErr := i.store.ResolveTestLinks(ctx, repo.ID)
 		if resolveErr != nil {
@@ -1258,7 +967,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 		summary.ResolveTestLinksFileBound = testLinkStats.FilesBound
 		summary.ResolveTestLinksMS = time.Since(testLinkStart).Milliseconds()
 		summary.ResolveMS = time.Since(resolveStart).Milliseconds()
-		if len(changedPathSet) == 0 && len(removedSymbolNameSet) == 0 && !repoWideResolve {
+		if len(changes.changedPaths) == 0 && len(changes.removedNames) == 0 && !repoWideResolve {
 			// Edge resolution did not run; the timings above are the test-link
 			// pass alone, and the mode should say so instead of "none". The
 			// removed-name condition matches the dispatch above: a deletion-only
