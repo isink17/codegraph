@@ -36,7 +36,7 @@ the candidate branch. They are prioritization evidence, not complexity scores:
 | `Indexer.runScan` | `internal/indexer/indexer.go` | 1,211 | map state and extract one phase at a time |
 | `Store.resolveEdgeTargets` | `internal/store/store.go` | 961 | trace callers/callees and SQL transaction ownership |
 | `Watcher.runWatch` | `internal/watcher/watcher.go` | 693 | model startup/flush state before extraction |
-| `insertParsedFileGraph` | `internal/store/store.go` | 485 | isolate batch writers without moving transaction boundary |
+| `insertParsedFileGraph` | `internal/store/store.go` | 430 | isolate batch writers without moving transaction boundary |
 | `runIndexSmoke` | `internal/cli/app.go` | 365 | inspect duplication with index/update command path |
 | `resolveEdgesRepoWide` | `internal/store/store.go` | 350 | compare with path/name resolution paths |
 | `runClean` | `internal/cli/app.go` | 289 | inspect validation/formatting overlap |
