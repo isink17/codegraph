@@ -102,6 +102,25 @@ func languageAllowed(allowed []string, language string) bool {
 	return len(allowed) == 0 || slices.Contains(allowed, language)
 }
 
+// languagesForCandidatePaths applies the same admission rules as the scan
+// producer before identifying parser languages that a path-scoped run can
+// mutate. Missing paths are intentional watcher deletions, not profile work.
+func languagesForCandidatePaths(repoRoot string, paths, include, exclude []string, registry *parser.Registry) map[string]struct{} {
+	languages := make(map[string]struct{}, len(paths))
+	for _, rel := range paths {
+		if shouldIgnorePath(rel, exclude) || shouldSkipFile(rel, include, exclude) {
+			continue
+		}
+		if info, err := candidateFileInfo(filepath.Join(repoRoot, rel)); err != nil || info == nil {
+			continue
+		}
+		if adapter := registry.AdapterFor(rel); adapter != nil {
+			languages[adapter.Language()] = struct{}{}
+		}
+	}
+	return languages
+}
+
 func (i *Indexer) Index(ctx context.Context, opts Options) (store.ScanSummary, error) {
 	return i.runScan(ctx, opts)
 }
@@ -214,18 +233,7 @@ func (i *Indexer) runScan(ctx context.Context, opts Options) (store.ScanSummary,
 	// watcher flush of deletions), cannot create a mixed graph, and refusing
 	// such a flush would stall the watcher over files it was only going to
 	// retire.
-	candidateLanguages := make(map[string]struct{}, len(candidatePaths))
-	for _, rel := range candidatePaths {
-		if shouldIgnorePath(rel, opts.Exclude) || shouldSkipFile(rel, opts.Include, opts.Exclude) {
-			continue
-		}
-		if info, err := candidateFileInfo(filepath.Join(opts.RepoRoot, rel)); err != nil || info == nil {
-			continue
-		}
-		if adapter := i.registry.AdapterFor(rel); adapter != nil {
-			candidateLanguages[adapter.Language()] = struct{}{}
-		}
-	}
+	candidateLanguages := languagesForCandidatePaths(opts.RepoRoot, candidatePaths, opts.Include, opts.Exclude, i.registry)
 
 	// ------------------------------------------------------------------
 	// Parser-profile safety (P22.29).
