@@ -26,6 +26,35 @@ it is not a completion claim.
 - `internal/parser/treesitter`: generated bindings and grammar bodies identified
   as fixture/generated material; no deletion decision made from graph absence.
 
+## Package coverage disposition
+
+Mechanical inventory: `go list ./...` reported 65 packages. The following
+packages were reviewed at source/symbol level in this workstream:
+`internal/cli`, `internal/graphaudit`, `internal/indexer`, `internal/mcp`,
+`internal/parser/treesitter`, `internal/query`, `internal/querybench`,
+`internal/store`, and `internal/watcher`.
+
+The following packages were not individually reviewed for deletion or
+extraction: `cmd/codegraph`, the module root, `internal/agent`,
+`internal/appname`, `internal/audit`, `internal/audit/cmd/resolveraudit`,
+`internal/benchmark`, `internal/buildevidence`, `internal/classify`,
+`internal/compactfmt`, `internal/config`, `internal/constraints`,
+`internal/detail`, `internal/diff`, `internal/doctor`, `internal/editsafety`,
+`internal/embedding`, `internal/export`, `internal/framework`,
+`internal/githistory`, `internal/githistory/gittest`, `internal/gotool`,
+`internal/graph`, `internal/jvmbinary`, `internal/latency`, `internal/limits`,
+`internal/logging`, `internal/parser`, `internal/parser/gofixture`,
+`internal/parser/golang`, `internal/parser/heuristic`, `internal/parser/python`,
+`internal/parser/terraform`, all generated Tree-sitter grammar packages,
+`internal/platform`, `internal/search`, `internal/texttoken`,
+`internal/tokenest`, `internal/usage`, `internal/version`,
+`internal/versioncheck`, `internal/viz`, `npm/test`, `tools/benchharness`,
+`tools/retrievalbench`, and `tools/shardsuite`.
+
+Reason: no package-level deletion or extraction decision is claimed without
+direct source review, dynamic/build-tag review, and affected tests. Generated
+grammar packages, fixtures, and tools remain preserved by policy.
+
 ## Measured hotspots
 
 The following source-line measurements use a deterministic declaration scan on
