@@ -6782,23 +6782,9 @@ func (s *Store) resolveEdgeTargets(ctx context.Context, repoID int64, targets []
 			}
 		}
 	}
-	filtered := targets[:0]
-	for _, target := range targets {
-		// Kotlin hierarchy edges are resolved only by the evidence-scoped pass;
-		// generic name binding must never rewrite them into call edges.
-		if target.edgeKind == EdgeKindTypeHierarchy || target.edgeKind == EdgeKindMethodOverride {
-			continue
-		}
-		if _, owned := swiftIDs[target.edgeID]; owned {
-			continue
-		}
-		if swiftGenericCallVeto(target.srcLanguage, target.evidence) {
-			outcome.unresolved++
-			continue
-		}
-		filtered = append(filtered, target)
-	}
-	targets = filtered
+	var vetoed int
+	targets, vetoed = filterGenericBinderTargets(targets, swiftIDs)
+	outcome.unresolved += vetoed
 	if len(targets) == 0 {
 		return outcome, nil
 	}
