@@ -41,6 +41,21 @@ the candidate branch. They are prioritization evidence, not complexity scores:
 | `resolveEdgesRepoWide` | `internal/store/store.go` | 350 | compare with path/name resolution paths |
 | `runClean` | `internal/cli/app.go` | 289 | inspect validation/formatting overlap |
 
+## Current candidate benchmark
+
+`go test ./internal/indexer -run '^$' -bench
+'^BenchmarkIndexerNoOpUpdateRepoWide$' -benchmem -count=3 -benchtime=1x`
+on macOS arm64 (Apple M3 Pro), balanced SQLite profile, 200-file fixture:
+
+| Run | Wall time | Allocated | Allocations |
+| ---: | ---: | ---: | ---: |
+| 1 | 34.402 ms | 2,662,408 B | 31,574 |
+| 2 | 34.031 ms | 2,664,960 B | 31,590 |
+| 3 | 31.458 ms | 2,662,632 B | 31,579 |
+
+This is a candidate baseline, not an optimization claim. Future comparisons
+must use the same fixture, driver, profile, architecture, and benchmark command.
+
 ## Explicitly not reviewed yet
 
 All other handwritten production, test, tool, script, documentation, migration,
