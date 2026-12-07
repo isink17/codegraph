@@ -80,6 +80,22 @@ successful reconciliation. The existing behavior is retained because adding a
 second retry loop would duplicate recovery timing and could change cancellation
 or lock semantics without a failing case.
 
+## CLI responsibility review
+
+The apparent overlap among `runIndex`, `runIndexSmoke`, and `runClean` was
+traced and deliberately left unextracted:
+
+- `runIndex` owns repository DB compatibility paths, rebuild locks, public
+  JSON/JSONL envelopes, and normal persisted repository lifecycle.
+- `runIndexSmoke` owns a temporary database, configurable SQLite profile,
+  warmup/sample medians, and benchmark-specific output; its configuration
+  loading and cleanup errors intentionally differ from `runIndex`.
+- `runClean` has distinct single-repository maintenance and DB-directory orphan
+  cleanup lifecycles, including different error handling after an open failure.
+
+The shared-looking pieces are therefore policy boundaries, not equivalent
+wrappers. No CLI extraction was justified by current evidence.
+
 ## Explicitly not reviewed yet
 
 All other handwritten production, test, tool, script, documentation, migration,
