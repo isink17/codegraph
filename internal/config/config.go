@@ -24,7 +24,7 @@ const centralDBV2ExcludePattern = "codegraph.v2-*.sqlite*"
 const repoArtifactsExcludePattern = RepoArtifactsDir + "/**"
 
 var HardcodedSkips = []string{".git", RepoArtifactsDir, "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".pnpm-store", ".yarn", ".parcel-cache"}
-var DefaultExcludes = []string{repoArtifactsExcludePattern, ".codegraph-home/**", ".codegraph-home2/**", ".gocache/**", ".gomodcache/**", ".tmp/**", "tmp/**", "vendor/**", "dist/**", "build/**", "coverage/**", "out/**", ".cache/**", repoDBExcludePattern, repoDBV2ExcludePattern, centralDBV2ExcludePattern}
+var DefaultExcludes = []string{repoArtifactsExcludePattern, ".codegraph-home/**", ".codegraph-home2/**", ".gocache/**", ".gomodcache/**", ".tmp/**", "vendor/**", "dist/**", "build/**", "coverage/**", "out/**", ".cache/**", repoDBExcludePattern, repoDBV2ExcludePattern, centralDBV2ExcludePattern}
 
 type Config struct {
 	DefaultLogLevel      string        `json:"default_log_level"`

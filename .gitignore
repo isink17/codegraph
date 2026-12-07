@@ -5,7 +5,7 @@
 .gomodcache/
 .gotelemetry/
 .tmp/
-tmp/
+/tmp/
 bin/
 dist/
 coverage.out

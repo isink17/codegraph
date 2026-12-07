@@ -400,6 +400,45 @@ func Keep() {}
 	}
 }
 
+func TestCodegraphIgnoreTmpIsRepositoryLocal(t *testing.T) {
+	ctx := context.Background()
+	index := func(t *testing.T, repoRoot string) map[string]store.ExistingFileMeta {
+		t.Helper()
+		dbPath := filepath.Join(t.TempDir(), "graph.sqlite")
+		s, err := store.Open(dbPath)
+		if err != nil {
+			t.Fatalf("store.Open() error = %v", err)
+		}
+		defer s.Close()
+		idx := New(s, parser.NewRegistry(goparser.New()), nil)
+		if _, err := idx.Index(ctx, Options{RepoRoot: repoRoot}); err != nil {
+			t.Fatalf("Index() error = %v", err)
+		}
+		repo, err := s.UpsertRepo(ctx, repoRoot)
+		if err != nil {
+			t.Fatalf("UpsertRepo() error = %v", err)
+		}
+		existing, err := s.ExistingFiles(ctx, repo.ID)
+		if err != nil {
+			t.Fatalf("ExistingFiles() error = %v", err)
+		}
+		return existing
+	}
+
+	ignored := t.TempDir()
+	writeFile(t, filepath.Join(ignored, ".codegraphignore"), "tmp/**\n")
+	writeFile(t, filepath.Join(ignored, "tmp", "ignored.go"), "package ignored\n")
+	if _, ok := index(t, ignored)["tmp/ignored.go"]; ok {
+		t.Fatal("repository-local .codegraphignore should exclude tmp/ignored.go")
+	}
+
+	unaffected := t.TempDir()
+	writeFile(t, filepath.Join(unaffected, "tmp", "kept.go"), "package kept\n")
+	if _, ok := index(t, unaffected)["tmp/kept.go"]; !ok {
+		t.Fatal("tmp/kept.go should be indexed without a repository-local rule")
+	}
+}
+
 func TestLanguageCoverageIncludesUnknownAndSkipped(t *testing.T) {
 	ctx := context.Background()
 	repoRoot := t.TempDir()
