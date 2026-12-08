@@ -25,6 +25,16 @@ func TestWatcherConfigPathUsesLogicalSeparators(t *testing.T) {
 	}
 }
 
+func TestWatcherEventPathUsesLogicalRepositoryRelativePath(t *testing.T) {
+	got, err := watcherEventPath(filepath.FromSlash("repo"), filepath.FromSlash("repo/.codegraph/config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != ".codegraph/config.json" {
+		t.Fatalf("watcherEventPath() = %q", got)
+	}
+}
+
 func TestRelPathWithinRepoPreservesLogicalBackslash(t *testing.T) {
 	if !isRelPathWithinRepo(`dir\file.go`) {
 		t.Fatal("literal backslash logical path rejected")

@@ -316,6 +316,23 @@ func isWatcherConfigPath(rel string) bool {
 	return false
 }
 
+func applyWatcherConfig(cfg config.RepoConfig, includes, excludes *[]string, retries *int, paused *atomic.Bool) {
+	*includes, *excludes = cfg.Include, cfg.Exclude
+	*retries = 0
+	paused.Store(false)
+}
+
+// stopTimer drains a timer before it is reset; this is required by the timer
+// contract on every supported Go version.
+func stopTimer(timer *time.Timer) {
+	if timer != nil && !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+}
+
 func (w *Watcher) Run(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration) error {
 	return w.runWatch(ctx, repoRoot, repoID, debounce, nil)
 }
@@ -332,15 +349,7 @@ func (w *Watcher) RunWithReady(ctx context.Context, repoRoot string, repoID int6
 }
 
 func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration, ready func()) error {
-	for _, c := range []*atomic.Int64{
-		&w.eventsSeen, &w.eventsIgnored, &w.eventsIgnoredDir, &w.eventsIgnoredChmod,
-		&w.flushSignals, &w.coalescedSignals, &w.flushRuns, &w.flushErrors, &w.flushNoop,
-		&w.queueExecs, &w.queueSkipped, &w.queueErrors,
-		&w.drainRuns, &w.drainPaths, &w.updateRuns, &w.updatePaths,
-		&w.profileConverges, &w.overflows, &w.transientErrors, &w.recoveries, &w.reconciles,
-	} {
-		c.Store(0)
-	}
+	w.resetStats()
 	lock, err := w.store.OpenWatcherLock(repoID)
 	if err != nil {
 		return err
@@ -353,24 +362,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 		debounce = 750 * time.Millisecond
 	}
 
-	var repoCfg config.RepoConfig
-	for attempt, delay := 0, retryBaseDelay; ; attempt++ {
-		repoCfg, err = loadRepoConfig(repoRoot)
-		if _, retry := configLoadTransient(err); !retry {
-			break
-		}
-		if attempt >= maxConfigRetries {
-			break
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		delay = nextDelay(delay)
-	}
+	repoCfg, err := loadWatcherConfig(ctx, repoRoot)
 	if err != nil {
 		return err
 	}
@@ -400,98 +392,19 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	// watchedDirs holds every registered directory's native path. Only the
 	// event goroutine touches it.
 	watchedDirs := map[string]struct{}{}
-	// addWatchTreeTo registers root and its directories and passes each
-	// indexable file under it to found, when non-nil. Entries removed during
-	// the walk are skipped, nothing is left in them to watch; a missing
-	// repository root is still an error.
-	addWatchTreeTo := func(target *fsnotify.Watcher, root string, found func(rel string)) error {
-		addDir := func(path string) error {
-			err := error(nil)
-			if addWatchHook != nil {
-				err = addWatchHook(path)
-			}
-			if err == nil {
-				err = target.Add(path)
-			}
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) && path != repoRoot {
-					return filepath.SkipDir
-				}
-				return err
-			}
-			watchedDirs[path] = struct{}{}
-			return nil
-		}
-		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) && path != repoRoot {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			logicalRel := ""
-			if path != repoRoot {
-				rel, relErr := filepath.Rel(repoRoot, path)
-				if relErr != nil {
-					return relErr
-				}
-				nativeRel := filepath.Clean(rel)
-				var logicalErr error
-				logicalRel, logicalErr = platform.NativeRelativeToLogical(nativeRel)
-				if logicalErr != nil {
-					return logicalErr
-				}
-				if d.IsDir() && indexer.ShouldSkipDir(logicalRel, excludes) {
-					if pathpkg.Base(logicalRel) == config.RepoArtifactsDir {
-						// Keep watching repo-local config updates even though artifacts are
-						// never indexable.
-						if addErr := addDir(path); addErr != nil && addErr != filepath.SkipDir {
-							return addErr
-						}
-					}
-					return filepath.SkipDir
-				}
-			}
-			if d.IsDir() {
-				return addDir(path)
-			}
-			if found != nil && !indexer.ShouldIgnorePath(logicalRel, excludes) && !indexer.ShouldSkipFile(logicalRel, includes, excludes) {
-				found(logicalRel)
-			}
-			return nil
-		})
-	}
-
-	// resetWatcher rebuilds the watcher so include/exclude changes take effect
-	// (especially for directories that were previously skipped and not
-	// watched). By default the new watcher is fully populated before the old
-	// one closes, so events on already-watched paths keep flowing during the
-	// rebuild. closeFirst closes the old one first instead, so the tree is
-	// never registered twice (inotify watches and kqueue descriptors are
-	// limited); the caller must cover the gap with a full scan.
 	resetWatcher := func(closeFirst bool) error {
-		if closeFirst {
-			_ = fsw.Close()
-			// A closed watcher's channels are closed; reading them would end
-			// Run as if the watcher had been shut down.
-			eventsCh, errorsCh = nil, nil
-		}
-		next, err := newFSWatcher()
+		next, err := replaceWatchTree(fsw, newFSWatcher, repoRoot, includes, excludes, watchedDirs, closeFirst)
 		if err != nil {
+			if closeFirst {
+				// A closed watcher's channels are closed; reading them would end
+				// Run as if the watcher had been shut down.
+				eventsCh, errorsCh = nil, nil
+			}
 			return err
 		}
-		clear(watchedDirs)
-		if err := addWatchTreeTo(next, repoRoot, nil); err != nil {
-			_ = next.Close()
-			return err
-		}
-		old := fsw
 		fsw = next
 		eventsCh = next.Events
 		errorsCh = next.Errors
-		if !closeFirst {
-			_ = old.Close()
-		}
 		return nil
 	}
 
@@ -501,7 +414,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	var recoverTimer *time.Timer
 	defer func() {
 		if recoverTimer != nil {
-			recoverTimer.Stop()
+			stopTimer(recoverTimer)
 		}
 	}()
 	registerDelay := retryBaseDelay
@@ -546,7 +459,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 		}
 		// If the start-up pass then fails too, its retry marks again.
 	}
-	if err := addWatchTreeTo(fsw, repoRoot, nil); err != nil {
+	if err := addWatchTree(fsw, repoRoot, repoRoot, includes, excludes, watchedDirs, nil); err != nil {
 		kind, ok := transientKind(err)
 		if !ok {
 			return err
@@ -668,12 +581,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	}()
 	loopDone.Go(func() {
 		timer := time.NewTimer(debounce)
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
+		stopTimer(timer)
 		pending := false
 		retryDelay := retryBaseDelay
 		// A retry waits out its backoff; an event signal does not cut it short.
@@ -692,12 +600,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 				if retrying {
 					continue
 				}
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+				stopTimer(timer)
 				timer.Reset(debounce)
 			case <-timer.C:
 				if !pending {
@@ -784,9 +687,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 					return fmt.Errorf("reload repository config: %w", err)
 				}
 			} else {
-				configRetries = 0
-				configPaused.Store(false)
-				includes, excludes = nextCfg.Include, nextCfg.Exclude
+				applyWatcherConfig(nextCfg, &includes, &excludes, &configRetries, &configPaused)
 				err = resetWatcher(true)
 			}
 			if err != nil {
@@ -814,12 +715,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 				w.eventsIgnoredChmod.Add(1)
 				continue
 			}
-			rel, err := filepath.Rel(repoRoot, event.Name)
-			if err != nil {
-				w.eventsIgnored.Add(1)
-				continue
-			}
-			rel, err = platform.NativeRelativeToLogical(rel)
+			rel, err := watcherEventPath(repoRoot, event.Name)
 			if err != nil {
 				w.eventsIgnored.Add(1)
 				continue
@@ -836,7 +732,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 				// Created after the tree was registered: register it, and read
 				// a config file that may already be inside.
 				if info, statErr := os.Stat(event.Name); statErr == nil && info.IsDir() {
-					if err := addWatchTreeTo(fsw, event.Name, nil); err != nil {
+					if err := addWatchTree(fsw, repoRoot, event.Name, includes, excludes, watchedDirs, nil); err != nil {
 						kind, ok := transientKind(err)
 						if !ok {
 							return err
@@ -861,10 +757,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 					// index against a configuration the user replaced.
 					return fmt.Errorf("reload repository config: %w", loadErr)
 				}
-				configRetries = 0
-				configPaused.Store(false)
-				includes = nextCfg.Include
-				excludes = nextCfg.Exclude
+				applyWatcherConfig(nextCfg, &includes, &excludes, &configRetries, &configPaused)
 				markPending()
 				forceFullScan.Store(true)
 				if err := resetWatcher(false); err != nil {
@@ -901,7 +794,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 					// events of their own, and files written before its watch
 					// was added raised none either.
 					var files []string
-					if err := addWatchTreeTo(fsw, event.Name, func(rel string) { files = append(files, rel) }); err != nil {
+					if err := addWatchTree(fsw, repoRoot, event.Name, includes, excludes, watchedDirs, func(rel string) { files = append(files, rel) }); err != nil {
 						kind, ok := transientKind(err)
 						if !ok {
 							return err
@@ -1024,19 +917,59 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	}
 }
 
+func (w *Watcher) resetStats() {
+	for _, c := range []*atomic.Int64{
+		&w.eventsSeen, &w.eventsIgnored, &w.eventsIgnoredDir, &w.eventsIgnoredChmod,
+		&w.flushSignals, &w.coalescedSignals, &w.flushRuns, &w.flushErrors, &w.flushNoop,
+		&w.queueExecs, &w.queueSkipped, &w.queueErrors,
+		&w.drainRuns, &w.drainPaths, &w.updateRuns, &w.updatePaths,
+		&w.profileConverges, &w.overflows, &w.transientErrors, &w.recoveries, &w.reconciles,
+	} {
+		c.Store(0)
+	}
+}
+
+func loadWatcherConfig(ctx context.Context, repoRoot string) (config.RepoConfig, error) {
+	var repoCfg config.RepoConfig
+	var err error
+	for attempt, delay := 0, retryBaseDelay; ; attempt++ {
+		repoCfg, err = loadRepoConfig(repoRoot)
+		if _, retry := configLoadTransient(err); !retry || attempt >= maxConfigRetries {
+			return repoCfg, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return repoCfg, ctx.Err()
+		case <-timer.C:
+		}
+		delay = nextDelay(delay)
+	}
+}
+
 func (w *Watcher) queueDirtyPathsWithRetry(ctx context.Context, repoID int64, paths []string, reason string) error {
-	return retryQueue(ctx, fmt.Sprintf("queue %d dirty files", len(paths)), func() error {
+	return retryQueue(ctx, func() string { return fmt.Sprintf("queue %d dirty files", len(paths)) }, func() error {
 		return w.store.QueueDirtyFiles(ctx, repoID, paths, reason)
 	})
 }
 
 func (w *Watcher) queueDirtyWithRetry(ctx context.Context, repoID int64, path, reason string) error {
-	return retryQueue(ctx, fmt.Sprintf("queue dirty file %s", path), func() error {
+	return retryQueue(ctx, func() string { return fmt.Sprintf("queue dirty file %s", path) }, func() error {
 		return w.store.QueueDirtyFile(ctx, repoID, path, reason)
 	})
 }
 
-func retryQueue(ctx context.Context, description string, queue func() error) error {
+// watcherEventPath is the single native-to-logical path boundary for events.
+func watcherEventPath(repoRoot, eventPath string) (string, error) {
+	rel, err := filepath.Rel(repoRoot, eventPath)
+	if err != nil {
+		return "", err
+	}
+	return platform.NativeRelativeToLogical(rel)
+}
+
+func retryQueue(ctx context.Context, description func() string, queue func() error) error {
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -1052,7 +985,7 @@ func retryQueue(ctx context.Context, description string, queue func() error) err
 		case <-time.After(time.Duration(attempt*50) * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("%s: %w", description, lastErr)
+	return fmt.Errorf("%s: %w", description(), lastErr)
 }
 
 // updateConverging runs one watcher update, upgrading a path-scoped run to a
