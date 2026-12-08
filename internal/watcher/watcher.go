@@ -316,6 +316,23 @@ func isWatcherConfigPath(rel string) bool {
 	return false
 }
 
+func applyWatcherConfig(cfg config.RepoConfig, includes, excludes *[]string, retries *int, paused *atomic.Bool) {
+	*includes, *excludes = cfg.Include, cfg.Exclude
+	*retries = 0
+	paused.Store(false)
+}
+
+// stopTimer drains a timer before it is reset; this is required by the timer
+// contract on every supported Go version.
+func stopTimer(timer *time.Timer) {
+	if timer != nil && !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+}
+
 func (w *Watcher) Run(ctx context.Context, repoRoot string, repoID int64, debounce time.Duration) error {
 	return w.runWatch(ctx, repoRoot, repoID, debounce, nil)
 }
@@ -406,13 +423,8 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 			}
 			logicalRel := ""
 			if path != repoRoot {
-				rel, relErr := filepath.Rel(repoRoot, path)
-				if relErr != nil {
-					return relErr
-				}
-				nativeRel := filepath.Clean(rel)
 				var logicalErr error
-				logicalRel, logicalErr = platform.NativeRelativeToLogical(nativeRel)
+				logicalRel, logicalErr = watcherEventPath(repoRoot, path)
 				if logicalErr != nil {
 					return logicalErr
 				}
@@ -476,7 +488,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	var recoverTimer *time.Timer
 	defer func() {
 		if recoverTimer != nil {
-			recoverTimer.Stop()
+			stopTimer(recoverTimer)
 		}
 	}()
 	registerDelay := retryBaseDelay
@@ -643,12 +655,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	}()
 	loopDone.Go(func() {
 		timer := time.NewTimer(debounce)
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
+		stopTimer(timer)
 		pending := false
 		retryDelay := retryBaseDelay
 		// A retry waits out its backoff; an event signal does not cut it short.
@@ -667,12 +674,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 				if retrying {
 					continue
 				}
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+				stopTimer(timer)
 				timer.Reset(debounce)
 			case <-timer.C:
 				if !pending {
@@ -759,9 +761,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 					return fmt.Errorf("reload repository config: %w", err)
 				}
 			} else {
-				configRetries = 0
-				configPaused.Store(false)
-				includes, excludes = nextCfg.Include, nextCfg.Exclude
+				applyWatcherConfig(nextCfg, &includes, &excludes, &configRetries, &configPaused)
 				err = resetWatcher(true)
 			}
 			if err != nil {
@@ -831,10 +831,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 					// index against a configuration the user replaced.
 					return fmt.Errorf("reload repository config: %w", loadErr)
 				}
-				configRetries = 0
-				configPaused.Store(false)
-				includes = nextCfg.Include
-				excludes = nextCfg.Exclude
+				applyWatcherConfig(nextCfg, &includes, &excludes, &configRetries, &configPaused)
 				markPending()
 				forceFullScan.Store(true)
 				if err := resetWatcher(false); err != nil {
