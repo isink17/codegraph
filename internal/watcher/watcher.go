@@ -392,63 +392,6 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	// watchedDirs holds every registered directory's native path. Only the
 	// event goroutine touches it.
 	watchedDirs := map[string]struct{}{}
-	// addWatchTreeTo registers root and its directories and passes each
-	// indexable file under it to found, when non-nil. Entries removed during
-	// the walk are skipped, nothing is left in them to watch; a missing
-	// repository root is still an error.
-	addWatchTreeTo := func(target *fsnotify.Watcher, root string, found func(rel string)) error {
-		addDir := func(path string) error {
-			err := error(nil)
-			if addWatchHook != nil {
-				err = addWatchHook(path)
-			}
-			if err == nil {
-				err = target.Add(path)
-			}
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) && path != repoRoot {
-					return filepath.SkipDir
-				}
-				return err
-			}
-			watchedDirs[path] = struct{}{}
-			return nil
-		}
-		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) && path != repoRoot {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			logicalRel := ""
-			if path != repoRoot {
-				var logicalErr error
-				logicalRel, logicalErr = watcherEventPath(repoRoot, path)
-				if logicalErr != nil {
-					return logicalErr
-				}
-				if d.IsDir() && indexer.ShouldSkipDir(logicalRel, excludes) {
-					if pathpkg.Base(logicalRel) == config.RepoArtifactsDir {
-						// Keep watching repo-local config updates even though artifacts are
-						// never indexable.
-						if addErr := addDir(path); addErr != nil && addErr != filepath.SkipDir {
-							return addErr
-						}
-					}
-					return filepath.SkipDir
-				}
-			}
-			if d.IsDir() {
-				return addDir(path)
-			}
-			if found != nil && !indexer.ShouldIgnorePath(logicalRel, excludes) && !indexer.ShouldSkipFile(logicalRel, includes, excludes) {
-				found(logicalRel)
-			}
-			return nil
-		})
-	}
-
 	// resetWatcher rebuilds the watcher so include/exclude changes take effect
 	// (especially for directories that were previously skipped and not
 	// watched). By default the new watcher is fully populated before the old
@@ -468,7 +411,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 			return err
 		}
 		clear(watchedDirs)
-		if err := addWatchTreeTo(next, repoRoot, nil); err != nil {
+		if err := addWatchTree(next, repoRoot, repoRoot, includes, excludes, watchedDirs, nil); err != nil {
 			_ = next.Close()
 			return err
 		}
@@ -533,7 +476,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 		}
 		// If the start-up pass then fails too, its retry marks again.
 	}
-	if err := addWatchTreeTo(fsw, repoRoot, nil); err != nil {
+	if err := addWatchTree(fsw, repoRoot, repoRoot, includes, excludes, watchedDirs, nil); err != nil {
 		kind, ok := transientKind(err)
 		if !ok {
 			return err
@@ -806,7 +749,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 				// Created after the tree was registered: register it, and read
 				// a config file that may already be inside.
 				if info, statErr := os.Stat(event.Name); statErr == nil && info.IsDir() {
-					if err := addWatchTreeTo(fsw, event.Name, nil); err != nil {
+					if err := addWatchTree(fsw, repoRoot, event.Name, includes, excludes, watchedDirs, nil); err != nil {
 						kind, ok := transientKind(err)
 						if !ok {
 							return err
@@ -868,7 +811,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 					// events of their own, and files written before its watch
 					// was added raised none either.
 					var files []string
-					if err := addWatchTreeTo(fsw, event.Name, func(rel string) { files = append(files, rel) }); err != nil {
+					if err := addWatchTree(fsw, repoRoot, event.Name, includes, excludes, watchedDirs, func(rel string) { files = append(files, rel) }); err != nil {
 						kind, ok := transientKind(err)
 						if !ok {
 							return err
