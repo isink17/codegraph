@@ -1084,12 +1084,7 @@ func digestEntryRootBudgetedContext(ctx context.Context, root *os.Root, path, ki
 
 func snapshotDigest(snapshot ClasspathSnapshot) (string, error) {
 	snapshot.SnapshotSHA256 = ""
-	data, err := json.Marshal(snapshot)
-	if err != nil {
-		return "", err
-	}
-	digest := sha256.Sum256(data)
-	return hex.EncodeToString(digest[:]), nil
+	return digestSnapshot(snapshot)
 }
 
 func safeClasspathIdentity(identity string) string {
