@@ -392,36 +392,19 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	// watchedDirs holds every registered directory's native path. Only the
 	// event goroutine touches it.
 	watchedDirs := map[string]struct{}{}
-	// resetWatcher rebuilds the watcher so include/exclude changes take effect
-	// (especially for directories that were previously skipped and not
-	// watched). By default the new watcher is fully populated before the old
-	// one closes, so events on already-watched paths keep flowing during the
-	// rebuild. closeFirst closes the old one first instead, so the tree is
-	// never registered twice (inotify watches and kqueue descriptors are
-	// limited); the caller must cover the gap with a full scan.
 	resetWatcher := func(closeFirst bool) error {
-		if closeFirst {
-			_ = fsw.Close()
-			// A closed watcher's channels are closed; reading them would end
-			// Run as if the watcher had been shut down.
-			eventsCh, errorsCh = nil, nil
-		}
-		next, err := newFSWatcher()
+		next, err := replaceWatchTree(fsw, newFSWatcher, repoRoot, includes, excludes, watchedDirs, closeFirst)
 		if err != nil {
+			if closeFirst {
+				// A closed watcher's channels are closed; reading them would end
+				// Run as if the watcher had been shut down.
+				eventsCh, errorsCh = nil, nil
+			}
 			return err
 		}
-		clear(watchedDirs)
-		if err := addWatchTree(next, repoRoot, repoRoot, includes, excludes, watchedDirs, nil); err != nil {
-			_ = next.Close()
-			return err
-		}
-		old := fsw
 		fsw = next
 		eventsCh = next.Events
 		errorsCh = next.Errors
-		if !closeFirst {
-			_ = old.Close()
-		}
 		return nil
 	}
 

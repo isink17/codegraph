@@ -64,3 +64,22 @@ func addWatchTree(target *fsnotify.Watcher, repoRoot, root string, includes, exc
 		return nil
 	})
 }
+
+func replaceWatchTree(current *fsnotify.Watcher, makeWatcher func() (*fsnotify.Watcher, error), repoRoot string, includes, excludes []string, watchedDirs map[string]struct{}, closeFirst bool) (*fsnotify.Watcher, error) {
+	if closeFirst {
+		_ = current.Close()
+	}
+	next, err := makeWatcher()
+	if err != nil {
+		return nil, err
+	}
+	clear(watchedDirs)
+	if err := addWatchTree(next, repoRoot, repoRoot, includes, excludes, watchedDirs, nil); err != nil {
+		_ = next.Close()
+		return nil, err
+	}
+	if !closeFirst {
+		_ = current.Close()
+	}
+	return next, nil
+}
