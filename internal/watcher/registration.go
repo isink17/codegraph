@@ -12,8 +12,12 @@ import (
 	"github.com/isink17/codegraph/internal/indexer"
 )
 
-// addWatchTree registers root and its directories. It reports indexable files
-// when found is non-nil; the directory set is owned by the event goroutine.
+// addWatchTree registers root and its directories. A missing repository root is
+// an error; a descendant disappearing during the walk is harmless because its
+// remove event already invalidated that subtree. The artifacts directory is
+// registered even though its contents are ignored, because config.json inside
+// it changes watcher policy. It reports indexable files when found is non-nil;
+// the directory set is owned by the event goroutine.
 func addWatchTree(target *fsnotify.Watcher, repoRoot, root string, includes, excludes []string, watchedDirs map[string]struct{}, found func(string)) error {
 	addDir := func(path string) error {
 		err := error(nil)
@@ -66,6 +70,10 @@ func addWatchTree(target *fsnotify.Watcher, repoRoot, root string, includes, exc
 }
 
 func replaceWatchTree(current *fsnotify.Watcher, makeWatcher func() (*fsnotify.Watcher, error), repoRoot string, includes, excludes []string, watchedDirs map[string]struct{}, closeFirst bool) (*fsnotify.Watcher, error) {
+	// closeFirst is used after a lost/closed event stream: the old watcher must
+	// be closed before its replacement is created. Config changes keep the old
+	// tree alive until the replacement is registered, so a failed replacement
+	// does not create an avoidable observation gap.
 	if closeFirst {
 		_ = current.Close()
 	}

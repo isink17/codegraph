@@ -35,7 +35,6 @@ type rustModuleGraph struct {
 	moduleFiles   map[string][]int64
 	inlineModules map[string]bool
 	rootOfFile    map[int64]string
-	fileByPath    map[string]int64
 }
 
 func buildRustModuleGraph(files map[int64]rustScopeFile, decls []rustScopeModule, rootPath func(string) string) rustModuleGraph {
@@ -43,8 +42,8 @@ func buildRustModuleGraph(files map[int64]rustScopeFile, decls []rustScopeModule
 		moduleFiles:   map[string][]int64{},
 		inlineModules: map[string]bool{},
 		rootOfFile:    map[int64]string{},
-		fileByPath:    make(map[string]int64, len(files)),
 	}
+	fileByPath := make(map[string]int64, len(files))
 	for _, f := range files {
 		if root := rootPath(f.path); root != "" {
 			graph.rootOfFile[f.id] = root
@@ -52,7 +51,7 @@ func buildRustModuleGraph(files map[int64]rustScopeFile, decls []rustScopeModule
 		}
 	}
 	for id, f := range files {
-		graph.fileByPath[f.path] = id
+		fileByPath[f.path] = id
 	}
 
 	inlineDecls := map[rustValueKey]bool{}
@@ -83,7 +82,7 @@ func buildRustModuleGraph(files map[int64]rustScopeFile, decls []rustScopeModule
 			}
 			matches := []int64{}
 			for _, candidate := range [2]string{stem + ".rs", stem + "/mod.rs"} {
-				if id, ok := graph.fileByPath[candidate]; ok {
+				if id, ok := fileByPath[candidate]; ok {
 					matches = append(matches, id)
 				}
 			}

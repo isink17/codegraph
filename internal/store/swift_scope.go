@@ -287,7 +287,7 @@ WHERE e.repo_id=? AND f.language='swift' AND f.is_deleted=0 AND e.edge_kind='cal
 				if c.sig != selector {
 					continue
 				}
-			} else if !swiftTrailingCandidate(shape, c) {
+			} else if !swiftTrailingCandidate(shape, c.arityMin, c.arityMax, c.sig, c.name) {
 				continue
 			}
 			if _, test := tests[c.file]; test {
@@ -325,11 +325,11 @@ WHERE e.repo_id=? AND f.language='swift' AND f.is_deleted=0 AND e.edge_kind='cal
 	return swiftScopeApply(ctx, q, res)
 }
 
-func swiftTrailingCandidate(call swiftSelfCallShape, candidate swiftScopeSymbol) bool {
-	if !candidate.arityMin.Valid || !candidate.arityMax.Valid || candidate.arityMin.Int64 != int64(call.arity) || candidate.arityMax.Int64 != int64(call.arity) {
+func swiftTrailingCandidate(call swiftSelfCallShape, arityMin, arityMax sql.NullInt64, signature, name string) bool {
+	if !arityMin.Valid || !arityMax.Valid || arityMin.Int64 != int64(call.arity) || arityMax.Int64 != int64(call.arity) {
 		return false
 	}
-	labels, ok := swiftDeclarationLabels(candidate.sig, candidate.name)
+	labels, ok := swiftDeclarationLabels(signature, name)
 	if !ok || len(labels) != call.arity {
 		return false
 	}

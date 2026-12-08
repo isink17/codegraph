@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"sort"
 	"strings"
 )
@@ -210,20 +211,7 @@ func cppNamespaceScopesByName(ctx context.Context, q queryContexter, repoID int6
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var id int64
-			var scope string
-			if err := rows.Scan(&id, &scope); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			out[id] = scope
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if err := rows.Close(); err != nil {
+		if err := scanCppNamespaceScopes(rows, out); err != nil {
 			return nil, err
 		}
 	}
@@ -241,24 +229,24 @@ func cppNamespaceScopesByEdge(ctx context.Context, q queryContexter, repoID int6
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var id int64
-			var scope string
-			if err := rows.Scan(&id, &scope); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			out[id] = scope
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if err := rows.Close(); err != nil {
+		if err := scanCppNamespaceScopes(rows, out); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func scanCppNamespaceScopes(rows *sql.Rows, out map[int64]string) error {
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var scope string
+		if err := rows.Scan(&id, &scope); err != nil {
+			return err
+		}
+		out[id] = scope
+	}
+	return rows.Err()
 }
 
 func cppNamespaceTargetOutOfScope(edgeID, dstID int64, targets, callers map[int64]string) bool {

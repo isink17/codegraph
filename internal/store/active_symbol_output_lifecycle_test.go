@@ -2,10 +2,21 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/isink17/codegraph/internal/graph"
 )
+
+type vectorCountFailureQueryer struct {
+	parserSemanticGraphQueryer
+}
+
+func (q vectorCountFailureQueryer) QueryRowContext(ctx context.Context, _ string, _ ...any) *sql.Row {
+	// The real candidate query remains available through the embedded queryer;
+	// only the preceding COUNT scan gets a conversion error.
+	return q.parserSemanticGraphQueryer.QueryRowContext(ctx, `SELECT 'count failure'`)
+}
 
 // activeOutputFixture is the committed mark-deleted / pre-purge state F6A3
 // owns: two files holding same-named symbols, one file soft-deleted with every
@@ -451,5 +462,13 @@ func TestActiveSymbolOutputQueriesDoNotMutate(t *testing.T) {
 	}
 	if deleted != 1 {
 		t.Fatalf("files.is_deleted = %d, want 1", deleted)
+	}
+}
+
+func TestVectorSearchReturnsEmbeddingCountError(t *testing.T) {
+	fx := newActiveOutputFixture(t)
+	ctx := context.WithValue(fx.ctx, parserSemanticGraphQueryerKey{}, vectorCountFailureQueryer{fx.s.db})
+	if got, err := fx.s.vectorSearch(ctx, fx.repoID, []float32{1, 0}, 10, 0, 50_000); err == nil {
+		t.Fatalf("vectorSearch ignored COUNT failure and returned %v", got)
 	}
 }

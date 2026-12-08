@@ -78,28 +78,6 @@ func swiftInheritedStaticLoadBlockers(ctx context.Context, q javaQuery, repoID i
 	return out, err
 }
 
-func swiftInheritedTrailingCandidate(call swiftSelfCallShape, candidate swiftInheritedSelfCandidate) bool {
-	if !candidate.arityMin.Valid || !candidate.arityMax.Valid || candidate.arityMin.Int64 != int64(call.arity) || candidate.arityMax.Int64 != int64(call.arity) {
-		return false
-	}
-	labels, ok := swiftDeclarationLabels(candidate.sig, candidate.name)
-	if !ok || len(labels) != call.arity {
-		return false
-	}
-	regular := len(call.regularLabels)
-	for i := 0; i < regular; i++ {
-		if labels[i] != swiftLabel(call.regularLabels[i]) {
-			return false
-		}
-	}
-	for i, label := range call.trailingLabels {
-		if i > 0 && labels[regular+i] != label {
-			return false
-		}
-	}
-	return true
-}
-
 // swiftInheritedLoadCandidates loads one pass's exact owner/name/signature
 // keys. The temporary table is deliberately rebuilt per pass: earlier passes
 // may change unresolved-edge state.
@@ -339,7 +317,7 @@ func (s *Store) resolveSwiftClassSelf(ctx context.Context, q javaQuery, repoID i
 			if len(shape.trailingLabels) == 0 && c.sig != selector {
 				continue
 			}
-			if len(shape.trailingLabels) > 0 && !swiftTrailingCandidate(shape, c) {
+			if len(shape.trailingLabels) > 0 && !swiftTrailingCandidate(shape, c.arityMin, c.arityMax, c.sig, c.name) {
 				continue
 			}
 			matches++
@@ -623,7 +601,7 @@ func (s *Store) resolveSwiftClassSelfMultilevelInherited(ctx context.Context, q 
 			if len(shape.trailingLabels) == 0 {
 				return c.sig == swiftSelector(shape.method, shape.regularLabels)
 			}
-			return swiftInheritedTrailingCandidate(shape, c)
+			return swiftTrailingCandidate(shape, c.arityMin, c.arityMax, c.sig, c.name)
 		}
 		if _, ok := classFor(e.owner, e.file, callerTest); !ok {
 			continue
@@ -912,7 +890,7 @@ func (s *Store) resolveSwiftClassSelfInheritedFinalMethod(ctx context.Context, q
 			if len(shape.trailingLabels) == 0 && c.sig != selector {
 				continue
 			}
-			if len(shape.trailingLabels) > 0 && !swiftInheritedTrailingCandidate(shape, c) {
+			if len(shape.trailingLabels) > 0 && !swiftTrailingCandidate(shape, c.arityMin, c.arityMax, c.sig, c.name) {
 				continue
 			}
 			if c.owner == p.edge.owner {
@@ -1105,7 +1083,7 @@ func (s *Store) resolveSwiftClassSelfInheritedStaticMethod(ctx context.Context, 
 			if len(shape.trailingLabels) == 0 && c.sig != sig {
 				continue
 			}
-			if len(shape.trailingLabels) > 0 && !swiftInheritedTrailingCandidate(shape, c) {
+			if len(shape.trailingLabels) > 0 && !swiftTrailingCandidate(shape, c.arityMin, c.arityMax, c.sig, c.name) {
 				continue
 			}
 			if c.owner == p.edge.owner {
@@ -1295,7 +1273,7 @@ func (s *Store) resolveSwiftClassSelfInheritedFinalClassMethod(ctx context.Conte
 			if len(shape.trailingLabels) == 0 && c.sig != sig {
 				continue
 			}
-			if len(shape.trailingLabels) > 0 && !swiftInheritedTrailingCandidate(shape, c) {
+			if len(shape.trailingLabels) > 0 && !swiftTrailingCandidate(shape, c.arityMin, c.arityMax, c.sig, c.name) {
 				continue
 			}
 			if c.owner == p.edge.owner {

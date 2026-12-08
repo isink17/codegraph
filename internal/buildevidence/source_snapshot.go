@@ -595,6 +595,10 @@ func ValidateSourceSnapshotCurrentContext(ctx context.Context, repositoryRoot st
 
 func sourceSnapshotDigest(snapshot SourceSnapshot) (string, error) {
 	snapshot.SnapshotSHA256 = ""
+	return digestSnapshot(snapshot)
+}
+
+func digestSnapshot(snapshot any) (string, error) {
 	data, err := json.Marshal(snapshot)
 	if err != nil {
 		return "", err

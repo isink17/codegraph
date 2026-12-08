@@ -657,38 +657,13 @@ func javaOwnMemberCreation(root, creation *sitter.Node, name string, content []b
 // A declaration nested in anything but a class or interface body (an enum's
 // members, a method) is not walked and marks nothing.
 func javaNoInheritedTypeCreation(root, creation *sitter.Node, name string, content []byte) bool {
-	body := javaCreationClassBody(root, creation, name)
-	for body != nil {
+	bodies := javaNoSupertypeBodies(javaCreationClassBody(root, creation, name), true)
+	for _, body := range bodies {
 		if javaBodyDeclaresType(body, name, content) {
 			return false
 		}
-		decl := body.Parent()
-		if decl == nil {
-			return false
-		}
-		switch decl.Type() {
-		case "class_declaration", "interface_declaration", "record_declaration":
-		default:
-			return false
-		}
-		for i := range int(decl.NamedChildCount()) {
-			switch decl.NamedChild(i).Type() {
-			case "superclass", "super_interfaces", "extends_interfaces":
-				return false
-			}
-		}
-		switch outer := decl.Parent(); {
-		case outer == nil:
-			return false
-		case outer.Type() == "program":
-			return true
-		case outer.Type() == "class_body" || outer.Type() == "interface_body":
-			body = outer
-		default:
-			return false
-		}
 	}
-	return false
+	return len(bodies) > 0
 }
 
 // javaCallNoSupertype reports whether call sits in a class or interface body
@@ -707,29 +682,35 @@ func javaCallNoSupertype(call *sitter.Node) bool {
 			return false
 		}
 	}
+	return len(javaNoSupertypeBodies(body, false)) > 0
+}
+
+func javaNoSupertypeBodies(body *sitter.Node, allowRecords bool) []*sitter.Node {
+	var bodies []*sitter.Node
 	for body != nil {
 		decl := body.Parent()
-		if decl == nil || decl.Type() != "class_declaration" && decl.Type() != "interface_declaration" {
-			return false
+		if decl == nil || (decl.Type() != "class_declaration" && decl.Type() != "interface_declaration" && (!allowRecords || decl.Type() != "record_declaration")) {
+			return nil
 		}
 		for i := range int(decl.NamedChildCount()) {
 			switch decl.NamedChild(i).Type() {
 			case "superclass", "super_interfaces", "extends_interfaces":
-				return false
+				return nil
 			}
 		}
+		bodies = append(bodies, body)
 		switch outer := decl.Parent(); {
 		case outer == nil:
-			return false
+			return nil
 		case outer.Type() == "program":
-			return true
+			return bodies
 		case outer.Type() == "class_body" || outer.Type() == "interface_body":
 			body = outer
 		default:
-			return false
+			return nil
 		}
 	}
-	return false
+	return nil
 }
 
 // javaCreationClassBody returns the class or interface body whose method,

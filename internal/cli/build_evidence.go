@@ -80,21 +80,7 @@ func runValidateGradleSourceSnapshot(ctx context.Context, stdout, stderr io.Writ
 	if *root == "" || *evidencePath == "" || *snapshotPath == "" {
 		return fmt.Errorf("--repo-root, --evidence, and --snapshot are required")
 	}
-	read := func(path string) ([]byte, error) {
-		file, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, buildevidence.MaxArtifactSize+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > buildevidence.MaxArtifactSize {
-			return nil, fmt.Errorf("artifact exceeds %d bytes", buildevidence.MaxArtifactSize)
-		}
-		return data, nil
-	}
+	read := readBuildEvidenceArtifact
 	evidenceBytes, err := read(*evidencePath)
 	if err != nil {
 		return fmt.Errorf("read related build evidence: %w", err)
@@ -144,21 +130,7 @@ func runValidateGradleClasspath(ctx context.Context, stdout, stderr io.Writer, a
 	if *root == "" || *evidencePath == "" || *snapshotPath == "" {
 		return fmt.Errorf("--repo-root, --evidence, and --snapshot are required")
 	}
-	read := func(path string) ([]byte, error) {
-		file, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, buildevidence.MaxArtifactSize+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > buildevidence.MaxArtifactSize {
-			return nil, fmt.Errorf("artifact exceeds %d bytes", buildevidence.MaxArtifactSize)
-		}
-		return data, nil
-	}
+	read := readBuildEvidenceArtifact
 	evidenceBytes, err := read(*evidencePath)
 	if err != nil {
 		return fmt.Errorf("read related build evidence: %w", err)
@@ -200,4 +172,20 @@ func runValidateGradleClasspath(ctx context.Context, stdout, stderr io.Writer, a
 		return fmt.Errorf("recorded dependency content or related build evidence is stale or incomplete; selection freshness and compiler-consumed completeness remain UNKNOWN")
 	}
 	return nil
+}
+
+func readBuildEvidenceArtifact(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, buildevidence.MaxArtifactSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > buildevidence.MaxArtifactSize {
+		return nil, fmt.Errorf("artifact exceeds %d bytes", buildevidence.MaxArtifactSize)
+	}
+	return data, nil
 }
