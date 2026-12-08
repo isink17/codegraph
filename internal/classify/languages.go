@@ -1,6 +1,6 @@
 package classify
 
-// Language knowledge sets (P8).
+// Language knowledge sets used for conservative unresolved-edge classification.
 //
 // Every set here is package-level and read-only: maps are allocated once at
 // init and only ever read, so classifying an edge copies nothing. Callers must

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -77,18 +78,24 @@ func (o *ollamaEmbedder) Embed(ctx context.Context, text string) ([]float32, err
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return nil, fmt.Errorf("ollama returned %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	var result ollamaResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&result); err != nil {
 		return nil, fmt.Errorf("ollama decode error: %w", err)
 	}
 
 	vec := make([]float32, len(result.Embedding))
 	for i, v := range result.Embedding {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("ollama returned non-finite embedding value at index %d", i)
+		}
 		vec[i] = float32(v)
+	}
+	if len(vec) != o.dimensions {
+		return nil, fmt.Errorf("ollama returned embedding dimension %d, want %d", len(vec), o.dimensions)
 	}
 	return vec, nil
 }

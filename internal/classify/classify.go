@@ -1,9 +1,9 @@
-// Package classify explains what an unresolved call edge points at (P8).
+// Package classify explains what an unresolved call edge points at.
 //
-// P2 decided which candidates a resolver strategy may consider (same persisted
-// language, both known). P3 decided what happens when several survive (refuse to
-// guess). P4 explained bindings that happened. P7 preferred production symbols
-// over test shadows. P8 answers the question left over: when nothing was bound,
+// Resolver scope decides which candidates a strategy may consider (same persisted
+// language, both known). Ambiguity refuses to guess. Binding evidence explains
+// successful edges, and production symbols outrank test shadows. Classification
+// answers the question left over: when nothing was bound,
 // what *is* that destination -- a language builtin, a standard-library call, a
 // call into an imported third-party package, or something we cannot name.
 //

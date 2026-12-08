@@ -2,7 +2,7 @@ package classify
 
 import "strings"
 
-// Per-language linkage rules (P8).
+// Per-language linkage rules for unresolved edges.
 //
 // Each rule answers one question: does the unresolved `dst_name` provably belong
 // to one of *this file's* imports, and is that import provably standard-library

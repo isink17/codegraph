@@ -46,13 +46,13 @@ func NewOllamaLLM(cfg OllamaLLMConfig) LLMFunc {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			b, _ := io.ReadAll(resp.Body)
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			return "", fmt.Errorf("ollama returned %d: %s", resp.StatusCode, string(b))
 		}
 		var result struct {
 			Response string `json:"response"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&result); err != nil {
 			return "", err
 		}
 		return result.Response, nil

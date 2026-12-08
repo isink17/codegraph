@@ -11217,7 +11217,10 @@ func (s *Store) HybridSearch(ctx context.Context, repoID int64, query string, qu
 		if sorted[i].kind != sorted[j].kind {
 			return sorted[i].kind < sorted[j].kind
 		}
-		return sorted[i].signature < sorted[j].signature
+		if sorted[i].signature != sorted[j].signature {
+			return sorted[i].signature < sorted[j].signature
+		}
+		return sorted[i].id < sorted[j].id
 	})
 
 	limitVal := safeLimit(limit)

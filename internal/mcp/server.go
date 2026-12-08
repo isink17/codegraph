@@ -798,6 +798,9 @@ func (s *Server) handleAgenticQuery(ctx context.Context, raw json.RawMessage) (m
 	}
 	llmFn := agent.NewOllamaLLM(s.agentCfg)
 	toolFn := func(ctx context.Context, name string, args json.RawMessage) (map[string]any, error) {
+		if !agent.AllowedTool(name) {
+			return nil, fmt.Errorf("tool %q is not available to agentic_query", name)
+		}
 		return s.callTool(ctx, name, args)
 	}
 	ag := agent.New(llmFn, toolFn, req.MaxSteps)
