@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
+
+	"github.com/isink17/codegraph/internal/limits"
 )
 
 // ToolFunc executes a tool by name with JSON arguments and returns JSON result.
@@ -26,8 +27,8 @@ func New(llm LLMFunc, callTool ToolFunc, maxSteps int) *Agent {
 	if maxSteps <= 0 {
 		maxSteps = 5
 	}
-	if maxSteps > 20 {
-		maxSteps = 20
+	if maxSteps > limits.MaxAgentSteps {
+		maxSteps = limits.MaxAgentSteps
 	}
 	return &Agent{llm: llm, callTool: callTool, maxSteps: maxSteps}
 }
@@ -74,16 +75,6 @@ var availableToolSet = func() map[string]struct{} {
 // AllowedTool reports whether an agent may invoke a tool. This is enforced at
 // the capability boundary; prompt text is descriptive only.
 func AllowedTool(name string) bool { _, ok := availableToolSet[name]; return ok }
-
-// AvailableTools returns the agent's read-only tool contract in stable order.
-func AvailableTools() []string {
-	tools := make([]string, 0, len(availableTools))
-	for name := range availableToolSet {
-		tools = append(tools, name)
-	}
-	sort.Strings(tools)
-	return tools
-}
 
 func buildSystemPrompt(query string) string {
 	var sb strings.Builder

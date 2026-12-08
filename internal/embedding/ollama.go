@@ -32,7 +32,7 @@ type ollamaRequest struct {
 }
 
 type ollamaResponse struct {
-	Embedding []float64 `json:"embedding"`
+	Embedding []float32 `json:"embedding"`
 }
 
 // NewOllama creates an Embedder that calls a local Ollama server.
@@ -78,18 +78,31 @@ func (o *ollamaEmbedder) Embed(ctx context.Context, text string) ([]float32, err
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(respBody) > 1<<20 {
+			return nil, fmt.Errorf("ollama error response exceeds 1048576 bytes")
+		}
 		return nil, fmt.Errorf("ollama returned %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	var result ollamaResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&result); err != nil {
+	body, err = io.ReadAll(io.LimitReader(resp.Body, 16<<20+1))
+	if err != nil {
+		return nil, fmt.Errorf("ollama response read error: %w", err)
+	}
+	if len(body) > 16<<20 {
+		return nil, fmt.Errorf("ollama response exceeds 16777216 bytes")
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("ollama decode error: %w", err)
 	}
 
 	vec := make([]float32, len(result.Embedding))
 	for i, v := range result.Embedding {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 			return nil, fmt.Errorf("ollama returned non-finite embedding value at index %d", i)
 		}
 		vec[i] = float32(v)

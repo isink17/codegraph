@@ -117,6 +117,57 @@ func TestSymbolEmbeddingIdentitySurvivesStableKeyCollision(t *testing.T) {
 	}
 }
 
+func TestHybridSearchTieBreakUsesSemanticIdentity(t *testing.T) {
+	ctx := context.Background()
+	build := func(t *testing.T, order []graph.Symbol) (*store.Store, int64, map[int64]string) {
+		t.Helper()
+		s, err := store.Open(filepath.Join(t.TempDir(), "graph.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo, err := s.UpsertRepo(ctx, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := s.ReplaceFileGraphsBatchWithSymbolIDs(ctx, repo.ID, 1, []store.ReplaceFileGraphInput{{Path: "same.go", Language: "go", ContentHash: "same", Parsed: graph.ParsedFile{Language: "go", Symbols: order}}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertSymbolEmbeddings(ctx, repo.ID, "test", []store.SymbolEmbeddingUpsert{{SymbolID: ids.SymbolIDs[0][0], FileID: ids.FileIDs[0], Vector: []float32{1, 0}}, {SymbolID: ids.SymbolIDs[0][1], FileID: ids.FileIDs[0], Vector: []float32{1, 0}}}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.ExportSymbolsPage(ctx, repo.ID, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := make(map[int64]string, len(rows))
+		for _, row := range rows {
+			keys[row.ID] = row.StableKey
+		}
+		return s, repo.ID, keys
+	}
+	s1, repo1, keys1 := build(t, []graph.Symbol{
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-b", Range: graph.Position{StartLine: 20, EndLine: 22}},
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-a", Range: graph.Position{StartLine: 10, EndLine: 12}},
+	})
+	defer s1.Close()
+	s2, repo2, keys2 := build(t, []graph.Symbol{
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-a", Range: graph.Position{StartLine: 10, EndLine: 12}},
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-b", Range: graph.Position{StartLine: 20, EndLine: 22}},
+	})
+	defer s2.Close()
+	got := func(s *store.Store, repo int64, keys map[int64]string) []string {
+		rows, err := s.HybridSearch(ctx, repo, "pkg.Duplicate", []float32{1, 0}, 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []string{keys[rows[0]["symbol_id"].(int64)]}
+	}
+	if a, b := got(s1, repo1, keys1), got(s2, repo2, keys2); a[0] != "stable-a" || b[0] != "stable-a" {
+		t.Fatalf("fresh/incremental order = %v, %v; physical-ID comparator would diverge", a, b)
+	}
+}
+
 func TestPersistedTestSymbolIdentityMissingReferenceFailsClosed(t *testing.T) {
 	rows := persistCollisionFixture(t, collisionSymbols(), []graph.TestLink{{
 		TestName: "A", TestSymbolKey: "same", TargetStableKey: "target-A", Reason: "test_name_match",
