@@ -11005,7 +11005,9 @@ func (s *Store) vectorSearch(ctx context.Context, repoID int64, queryVec []float
 	// takes the capped path, whose LIMIT is now spent on active candidates, so
 	// the answer is the same either way -- and a single indexed count is much
 	// cheaper than joining two tables on every vector query to choose a branch.
-	_ = s.parserSemanticQueryer(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM symbol_embeddings WHERE repo_id = ?`, repoID).Scan(&embCount)
+	if err := s.parserSemanticQueryer(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM symbol_embeddings WHERE repo_id = ?`, repoID).Scan(&embCount); err != nil {
+		return nil, err
+	}
 	if embCount > int64(scanCap) {
 		rows, err := s.parserSemanticQueryer(ctx).QueryContext(ctx, `
 			SELECT se.symbol_id, se.embedding, se.dimensions,
