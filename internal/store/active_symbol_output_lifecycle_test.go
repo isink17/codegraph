@@ -453,3 +453,13 @@ func TestActiveSymbolOutputQueriesDoNotMutate(t *testing.T) {
 		t.Fatalf("files.is_deleted = %d, want 1", deleted)
 	}
 }
+
+func TestVectorSearchReturnsEmbeddingCountError(t *testing.T) {
+	fx := newActiveOutputFixture(t)
+	if _, err := fx.s.db.ExecContext(fx.ctx, `DROP TABLE symbol_embeddings`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.s.vectorSearch(fx.ctx, fx.repoID, []float32{1, 0}, 10, 0, 50_000); err == nil {
+		t.Fatal("vectorSearch ignored COUNT failure")
+	}
+}
