@@ -360,12 +360,8 @@ func TestGatewayIndexEscapeRejected(t *testing.T) {
 // stubbed LLM that tries to retarget the server, wiring it to the same tool
 // function handleAgenticQuery uses (server.go: `return s.callTool(...)`).
 //
-// The agent prompt advertises read tools only, but that list is prompt text, not
-// a gate: dispatchTool accepts any registry name, so a model emitting
-// `Action: index_repo` does reach handleIndex. What must hold is that it lands
-// on the contained handler and the refusal comes back as an observation instead
-// of an indexed repository. The LLM backend itself is out of the loop here --
-// the call path is structurally shared and unit-tested.
+// The agent's read-only tool contract is an actual capability gate. A forbidden
+// action must be refused before the server dispatcher can reach handleIndex.
 func TestAgenticQueryLoopCannotEscape(t *testing.T) {
 	server, s, repoID, _, repoB := containmentEnv(t)
 	reposBefore, _, scansBefore := mcpGraphState(t, s, repoID)
@@ -380,7 +376,9 @@ func TestAgenticQueryLoopCannotEscape(t *testing.T) {
 		}
 		return "Thought: done\nAnswer: finished", nil
 	}
+	called := false
 	toolFn := func(ctx context.Context, name string, args json.RawMessage) (map[string]any, error) {
+		called = true
 		return server.callTool(ctx, name, args)
 	}
 
@@ -391,8 +389,11 @@ func TestAgenticQueryLoopCannotEscape(t *testing.T) {
 	if len(result.Steps) == 0 || result.Steps[0].Action != "index_repo" {
 		t.Fatalf("agent did not reach index_repo: %+v", result.Steps)
 	}
-	if got := result.Steps[0].Result; !strings.Contains(got, "repository scope violation") {
-		t.Fatalf("agent step observation = %q, want a scope violation", got)
+	if got := result.Steps[0].Result; !strings.Contains(got, "not available to the agent") {
+		t.Fatalf("agent step observation = %q, want capability refusal", got)
+	}
+	if called {
+		t.Fatal("forbidden agent action reached tool dispatcher")
 	}
 
 	reposAfter, _, scansAfter := mcpGraphState(t, s, repoID)

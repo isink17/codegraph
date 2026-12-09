@@ -56,6 +56,17 @@ func (b *budgetQuerier) QueryContext(ctx context.Context, query string, args ...
 	return b.inner.QueryContext(ctx, query, args...)
 }
 
+func (b *budgetQuerier) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	_ = b.record(query, args)
+	q, ok := b.inner.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
+	if !ok {
+		return nil
+	}
+	return q.QueryRowContext(ctx, query, args...)
+}
+
 func (b *budgetQuerier) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if err := b.record(query, args); err != nil {
 		return nil, err

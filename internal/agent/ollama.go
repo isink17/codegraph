@@ -46,13 +46,26 @@ func NewOllamaLLM(cfg OllamaLLMConfig) LLMFunc {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			b, _ := io.ReadAll(resp.Body)
+			b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+			if err != nil {
+				return "", err
+			}
+			if len(b) > 1<<20 {
+				return "", fmt.Errorf("ollama error response exceeds 1048576 bytes")
+			}
 			return "", fmt.Errorf("ollama returned %d: %s", resp.StatusCode, string(b))
+		}
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+		if err != nil {
+			return "", err
+		}
+		if len(b) > 4<<20 {
+			return "", fmt.Errorf("ollama response exceeds 4194304 bytes")
 		}
 		var result struct {
 			Response string `json:"response"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		if err := json.Unmarshal(b, &result); err != nil {
 			return "", err
 		}
 		return result.Response, nil

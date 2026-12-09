@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/isink17/codegraph/internal/limits"
 )
 
 // ToolFunc executes a tool by name with JSON arguments and returns JSON result.
@@ -25,8 +27,8 @@ func New(llm LLMFunc, callTool ToolFunc, maxSteps int) *Agent {
 	if maxSteps <= 0 {
 		maxSteps = 5
 	}
-	if maxSteps > 10 {
-		maxSteps = 10
+	if maxSteps > limits.MaxAgentSteps {
+		maxSteps = limits.MaxAgentSteps
 	}
 	return &Agent{llm: llm, callTool: callTool, maxSteps: maxSteps}
 }
@@ -61,6 +63,18 @@ var availableTools = []struct {
 	{"find_dead_code", "Find symbols with no callers. Args: {}"},
 	{"detect_frameworks", "Detect frameworks and libraries. Args: {}"},
 }
+
+var availableToolSet = func() map[string]struct{} {
+	set := make(map[string]struct{}, len(availableTools))
+	for _, tool := range availableTools {
+		set[tool.Name] = struct{}{}
+	}
+	return set
+}()
+
+// AllowedTool reports whether an agent may invoke a tool. This is enforced at
+// the capability boundary; prompt text is descriptive only.
+func AllowedTool(name string) bool { _, ok := availableToolSet[name]; return ok }
 
 func buildSystemPrompt(query string) string {
 	var sb strings.Builder
@@ -127,6 +141,12 @@ func (a *Agent) Run(ctx context.Context, query string) (*Result, error) {
 			Thought: thought,
 			Action:  action,
 			Args:    args,
+		}
+		if !AllowedTool(action) {
+			step.Result = fmt.Sprintf("Error: tool %q is not available to the agent", action)
+			steps = append(steps, step)
+			fmt.Fprintf(&conversation, "\n%s\nObservation: %s\n", resp, step.Result)
+			continue
 		}
 
 		argsJSON, err := json.Marshal(args)

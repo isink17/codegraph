@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/isink17/codegraph/internal/graph"
@@ -115,6 +116,84 @@ func TestSymbolEmbeddingIdentitySurvivesStableKeyCollision(t *testing.T) {
 			t.Fatalf("VectorSearch(%v) = %+v, want %s", tc.query, rows, tc.want)
 		}
 	}
+}
+
+func TestHybridSearchTieBreakUsesSemanticIdentity(t *testing.T) {
+	ctx := context.Background()
+	build := func(t *testing.T, order []graph.Symbol) (*store.Store, int64, map[int64]string) {
+		t.Helper()
+		s, err := store.Open(filepath.Join(t.TempDir(), "graph.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo, err := s.UpsertRepo(ctx, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := s.ReplaceFileGraphsBatchWithSymbolIDs(ctx, repo.ID, 1, []store.ReplaceFileGraphInput{{Path: "same.go", Language: "go", ContentHash: "same", Parsed: graph.ParsedFile{Language: "go", Symbols: order}}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertSymbolEmbeddings(ctx, repo.ID, "test", []store.SymbolEmbeddingUpsert{{SymbolID: ids.SymbolIDs[0][0], FileID: ids.FileIDs[0], Vector: []float32{1, 0}}, {SymbolID: ids.SymbolIDs[0][1], FileID: ids.FileIDs[0], Vector: []float32{1, 0}}}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.ExportSymbolsPage(ctx, repo.ID, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := make(map[int64]string, len(rows))
+		for _, row := range rows {
+			keys[row.ID] = row.StableKey
+		}
+		return s, repo.ID, keys
+	}
+	s1, repo1, keys1 := build(t, []graph.Symbol{
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-b", Range: graph.Position{StartLine: 20, EndLine: 22}},
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-a", Range: graph.Position{StartLine: 30, EndLine: 32}},
+	})
+	defer s1.Close()
+	s2, repo2, keys2 := build(t, []graph.Symbol{
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-a", Range: graph.Position{StartLine: 30, EndLine: 32}},
+		{Language: "go", Kind: "function", Name: "Duplicate", QualifiedName: "pkg.Duplicate", Signature: "()", StableKey: "stable-b", Range: graph.Position{StartLine: 20, EndLine: 22}},
+	})
+	defer s2.Close()
+	for name, tc := range map[string]struct {
+		s    *store.Store
+		repo int64
+		keys map[int64]string
+	}{
+		"first insertion order":    {s: s1, repo: repo1, keys: keys1},
+		"reversed insertion order": {s: s2, repo: repo2, keys: keys2},
+	} {
+		rows, err := tc.s.HybridSearch(ctx, tc.repo, "Duplicate", []float32{1, 0}, 2, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0]["score"] != rows[1]["score"] {
+			t.Fatalf("%s rows = %+v, want two equal-score candidates", name, rows)
+		}
+		if got := []string{tc.keys[rows[0]["symbol_id"].(int64)], tc.keys[rows[1]["symbol_id"].(int64)]}; !slices.Equal(got, []string{"stable-a", "stable-b"}) {
+			t.Fatalf("%s full order = %v, want stable identity order", name, got)
+		}
+		for offset, want := range []string{"stable-a", "stable-b"} {
+			page := mustHybridSearch(t, tc.s, tc.repo, ctx, 1, offset)
+			if got := tc.keys[page[0]["symbol_id"].(int64)]; got != want {
+				t.Fatalf("%s page offset %d = %s, want %s", name, offset, got, want)
+			}
+		}
+	}
+}
+
+func mustHybridSearch(t *testing.T, s *store.Store, repo int64, ctx context.Context, limit, offset int) []map[string]any {
+	t.Helper()
+	rows, err := s.HybridSearch(ctx, repo, "Duplicate", []float32{1, 0}, limit, offset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("HybridSearch(%d, %d) = %+v, want one row", limit, offset, rows)
+	}
+	return rows
 }
 
 func TestPersistedTestSymbolIdentityMissingReferenceFailsClosed(t *testing.T) {

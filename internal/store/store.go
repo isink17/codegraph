@@ -11153,13 +11153,15 @@ func (s *Store) HybridSearch(ctx context.Context, repoID int64, query string, qu
 
 	// Build RRF scores keyed by "file::symbol"
 	type entry struct {
-		id        int64
-		file      string
-		symbol    string
-		kind      string
-		signature string
-		score     float64
-		why       []string
+		id                                   int64
+		file                                 string
+		symbol                               string
+		kind                                 string
+		signature                            string
+		score                                float64
+		why                                  []string
+		stableKey                            string
+		startLine, startCol, endLine, endCol int
 	}
 	merged := map[string]*entry{}
 
@@ -11196,6 +11198,30 @@ func (s *Store) HybridSearch(ctx context.Context, repoID int64, query string, qu
 		e.why = appendUnique(e.why, "vector_similarity")
 	}
 
+	// Restore semantic identity once for the fused candidate set. Keeping this
+	// lookup set-based avoids turning tie-breaking into an N+1 query pattern.
+	if len(merged) > 0 {
+		ids := make([]int64, 0, len(merged))
+		for _, e := range merged {
+			ids = append(ids, e.id)
+		}
+		err := sqliteBatchedIDQuery(ctx, s.parserSemanticQueryer(ctx), ids, `SELECT id, stable_key, start_line, start_col, end_line, end_col FROM symbols WHERE repo_id = ? AND id IN (`, []any{repoID}, func(scan func(...any) error) error {
+			var id int64
+			var stableKey string
+			var startLine, startCol, endLine, endCol int
+			if err := scan(&id, &stableKey, &startLine, &startCol, &endLine, &endCol); err != nil {
+				return err
+			}
+			if e := merged[strconv.FormatInt(id, 10)]; e != nil {
+				e.stableKey, e.startLine, e.startCol, e.endLine, e.endCol = stableKey, startLine, startCol, endLine, endCol
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	sorted := make([]*entry, 0, len(merged))
 	for _, e := range merged {
 		sorted = append(sorted, e)
@@ -11217,7 +11243,25 @@ func (s *Store) HybridSearch(ctx context.Context, repoID int64, query string, qu
 		if sorted[i].kind != sorted[j].kind {
 			return sorted[i].kind < sorted[j].kind
 		}
-		return sorted[i].signature < sorted[j].signature
+		if sorted[i].signature != sorted[j].signature {
+			return sorted[i].signature < sorted[j].signature
+		}
+		if sorted[i].stableKey != sorted[j].stableKey {
+			return sorted[i].stableKey < sorted[j].stableKey
+		}
+		if sorted[i].startLine != sorted[j].startLine {
+			return sorted[i].startLine < sorted[j].startLine
+		}
+		if sorted[i].startCol != sorted[j].startCol {
+			return sorted[i].startCol < sorted[j].startCol
+		}
+		if sorted[i].endLine != sorted[j].endLine {
+			return sorted[i].endLine < sorted[j].endLine
+		}
+		if sorted[i].endCol != sorted[j].endCol {
+			return sorted[i].endCol < sorted[j].endCol
+		}
+		return sorted[i].id < sorted[j].id
 	})
 
 	limitVal := safeLimit(limit)
