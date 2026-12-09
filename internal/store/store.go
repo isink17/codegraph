@@ -11205,32 +11205,21 @@ func (s *Store) HybridSearch(ctx context.Context, repoID int64, query string, qu
 		for _, e := range merged {
 			ids = append(ids, e.id)
 		}
-		args := make([]any, len(ids))
-		placeholders := make([]string, len(ids))
-		for i, id := range ids {
-			args[i], placeholders[i] = id, "?"
-		}
-		rows, err := s.parserSemanticQueryer(ctx).QueryContext(ctx, `SELECT id, stable_key, start_line, start_col, end_line, end_col FROM symbols WHERE id IN (`+strings.Join(placeholders, ",")+")", args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
+		err := sqliteBatchedIDQuery(ctx, s.parserSemanticQueryer(ctx), ids, `SELECT id, stable_key, start_line, start_col, end_line, end_col FROM symbols WHERE repo_id = ? AND id IN (`, []any{repoID}, func(scan func(...any) error) error {
 			var id int64
 			var stableKey string
 			var startLine, startCol, endLine, endCol int
-			if err := rows.Scan(&id, &stableKey, &startLine, &startCol, &endLine, &endCol); err != nil {
-				rows.Close()
-				return nil, err
+			if err := scan(&id, &stableKey, &startLine, &startCol, &endLine, &endCol); err != nil {
+				return err
 			}
 			if e := merged[strconv.FormatInt(id, 10)]; e != nil {
 				e.stableKey, e.startLine, e.startCol, e.endLine, e.endCol = stableKey, startLine, startCol, endLine, endCol
 			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
-		rows.Close()
 	}
 
 	sorted := make([]*entry, 0, len(merged))
