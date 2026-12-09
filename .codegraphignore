@@ -4,6 +4,9 @@
 
 .codegraph/**
 tmp/**
+tmp-ai/**
+.worktrees/**
+.agents/skills/**
 
 codegraph
 codegraph.exe

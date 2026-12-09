@@ -28,3 +28,6 @@ OPTIMIZATIONS.md
 .claude/
 CLAUDE.md
 .agentkit/
+/tmp-ai/
+/.worktrees/
+/.agents/skills/
