@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -49,6 +50,52 @@ func TestCanonicalRepoPathIgnoresEarlierSymlinkAlias(t *testing.T) {
 	}
 	if before != after {
 		t.Fatalf("canonical path changed after unrelated symlink: before %q after %q", before, after)
+	}
+}
+
+func TestCanonicalRepoPathPreservesAccessibleRepositorySpelling(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Repos", "CodeGraph")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := CanonicalRepoPath(root)
+	if err != nil {
+		eval, evalErr := filepath.EvalSymlinks(root)
+		t.Fatalf("CanonicalRepoPath(root=%q temp=%q eval=%q evalErr=%v): %v", root, os.TempDir(), eval, evalErr, err)
+	}
+	if got != root {
+		t.Fatalf("CanonicalRepoPath(%q) = %q, want on-disk spelling %q", root, got, root)
+	}
+	missing := filepath.Join(root, "not-created-yet")
+	got, err = CanonicalRepoPath(missing)
+	if err != nil || got != missing {
+		t.Fatalf("CanonicalRepoPath(missing %q) = %q, %v", missing, got, err)
+	}
+}
+
+func TestCanonicalRepoPathResolvesWindowsJunctionAlias(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("junction identity is Windows-specific")
+	}
+	parent := t.TempDir()
+	target := filepath.Join(parent, "Target")
+	alias := filepath.Join(parent, "Alias")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("directory symlink or junction unavailable: %v", err)
+	}
+	want, err := CanonicalRepoPath(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CanonicalRepoPath(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("CanonicalRepoPath(alias %q) = %q, want target identity %q", alias, got, want)
 	}
 }
 

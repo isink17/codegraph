@@ -139,11 +139,14 @@ func TestWatcherIndexesFilesOfMovedInDirectory(t *testing.T) {
 }
 
 // A directory moved out of the repository arrives as one rename event for the
-// directory; its files must leave the graph too.
+// directory; its files must leave the graph too. On Windows, fsnotify's
+// descendant directory watches make the OS deny moving their ancestor outside
+// the watched tree, even with FILE_SHARE_DELETE. That platform case remains
+// unqualified when the rename is denied.
 func TestWatcherRetiresFilesOfMovedOutDirectory(t *testing.T) {
 	r := startLiveRepo(t, map[string]string{"main.go": "package main\n", "pkg/a.go": goFile, "pkg/sub/b.go": goFile})
 	if err := os.Rename(filepath.Join(r.root, "pkg"), filepath.Join(t.TempDir(), "gone")); err != nil {
-		t.Skipf("cannot rename across temp dirs: %v", err)
+		t.Skipf("rename while watcher is active failed; moved-out behavior remains unqualified: %v", err)
 	}
 	r.waitLive(t, "moved-out files", func(p []string) bool {
 		return slices.Equal(p, []string{"main.go"})
@@ -172,16 +175,14 @@ func TestWatcherReconcilesAfterEventOverflow(t *testing.T) {
 	var prev *fsnotify.Watcher
 	var stillWatched atomic.Int64
 	stillWatched.Store(-1)
-	// Errors is swapped for a test-owned channel: sending on fsnotify's own
-	// channel races with its shutdown.
+	// Inject through the public channel so watcher shutdown drains the same
+	// channel that fsnotify's backend sends to.
 	watcherCreatedHook = func(w *fsnotify.Watcher) {
 		if prev != nil {
 			stillWatched.Store(int64(len(prev.WatchList())))
 		}
 		prev = w
-		errs := make(chan error, 1)
-		w.Errors = errs
-		inject <- injected{w, errs}
+		inject <- injected{w, w.Errors}
 	}
 	t.Cleanup(func() { watcherCreatedHook = nil })
 	r := startLiveRepo(t, map[string]string{"main.go": "package main\n"})

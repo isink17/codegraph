@@ -16,6 +16,9 @@ require (
 	modernc.org/sqlite v1.40.1
 )
 
+// fsnotify v1.9.0: preserve Windows Close requests consumed by sendError.
+replace github.com/fsnotify/fsnotify v1.9.0 => ./third_party/fsnotify
+
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect

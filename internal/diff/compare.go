@@ -128,6 +128,8 @@ type DiffDocument struct {
 }
 
 func Compare(base, head Revision, offset, limit int) (Result, error) {
+	defer base.blobs.close()
+	defer head.blobs.close()
 	if limit == 0 {
 		limit = limits.DefaultPage
 	}

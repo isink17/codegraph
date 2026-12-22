@@ -1561,11 +1561,11 @@ func physicalPathSpelling(path string) (string, error) {
 		actual := ""
 		for _, entry := range entries {
 			entryInfo, err := entry.Info()
-			if err != nil || entryInfo.Mode()&os.ModeSymlink != 0 {
+			entryPath := filepath.Join(current, entry.Name())
+			if err != nil || entryInfo.Mode()&os.ModeSymlink != 0 || isReparsePoint(entryPath) {
 				continue
 			}
-			info, err := os.Stat(filepath.Join(current, entry.Name()))
-			if err == nil && os.SameFile(target, info) {
+			if os.SameFile(target, entryInfo) {
 				actual = entry.Name()
 				break
 			}
