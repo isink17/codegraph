@@ -185,6 +185,9 @@ func TestCompareCommitsEditedMoves(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if got.From.blobs.cmd != nil || got.To.blobs.cmd != nil {
+					t.Fatal("Compare returned before its Git blob readers exited")
+				}
 				if !sameJSON(page.Diff.DeclarationPairs, d) || !sameJSON(page.Diff.Risk, got.Diff.Risk) {
 					t.Fatal("first page differs")
 				}
