@@ -42,7 +42,7 @@ func cg160Diag(stage, path string, rawErr, returnedErr error, f *os.File) {
 	}
 	fmt.Fprintf(
 		os.Stderr,
-		"CG160 actual-open stage=%s requested=%q absolute=%q absolute_error=%v go_open_flags=O_RDONLY go_access=GENERIC_READ go_share=FILE_SHARE_READ|FILE_SHARE_WRITE go_disposition=OPEN_EXISTING raw=%s returned=%s raw_is_not_exist=%t raw_is_busy=%t raw_is_sharing=%t returned_is_not_exist=%t returned_is_busy=%t returned_is_sharing=%t file=%s\n",
+		"CG160 actual-open stage=%s requested=%q absolute=%q absolute_error=%v raw=%s returned=%s raw_is_not_exist=%t raw_is_busy=%t raw_is_sharing=%t returned_is_not_exist=%t returned_is_busy=%t returned_is_sharing=%t file=%s\n",
 		stage,
 		path,
 		absPath,
