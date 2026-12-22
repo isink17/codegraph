@@ -7,7 +7,7 @@ import (
 )
 
 // The binary embeds the root files themselves, so there is no second copy to
-// drift; this pins that the embedded text is exactly what is on disk.
+// drift; this pins the embedded text to the canonical LF form of the root files.
 func TestEmbeddedNoticesMatchRootFiles(t *testing.T) {
 	for name, embedded := range map[string]string{"LICENSE": License, "THIRD_PARTY_NOTICES": ThirdPartyNotices} {
 		disk, err := os.ReadFile(name)
