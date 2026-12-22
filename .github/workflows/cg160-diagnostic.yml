@@ -70,6 +70,30 @@ jobs:
           "watcher_test_exit=$testExit" | Add-Content cg160-original-runner-receipt.txt
           Get-Content cg160-original-watcher-test.json
           exit $testExit
+      - name: Run original config package
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Push-Location pr613-source
+          go test -json -timeout=300s ./internal/config -count=1 *> ../cg160-original-config-package.json
+          $testExit = $LASTEXITCODE
+          Pop-Location
+          "config_package_exit=$testExit" | Add-Content cg160-original-runner-receipt.txt
+          Get-Content cg160-original-config-package.json
+          exit $testExit
+      - name: Run original watcher package
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Push-Location pr613-source
+          go test -json -timeout=300s ./internal/watcher -count=1 *> ../cg160-original-watcher-package.json
+          $testExit = $LASTEXITCODE
+          Pop-Location
+          "watcher_package_exit=$testExit" | Add-Content cg160-original-runner-receipt.txt
+          Get-Content cg160-original-watcher-package.json
+          exit $testExit
       - name: Upload original-source diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -79,6 +103,8 @@ jobs:
             cg160-original-runner-receipt.txt
             cg160-original-config-test.json
             cg160-original-watcher-test.json
+            cg160-original-config-package.json
+            cg160-original-watcher-package.json
           if-no-files-found: warn
           retention-days: 30
   cg160:
