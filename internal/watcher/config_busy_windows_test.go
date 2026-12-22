@@ -50,6 +50,9 @@ func TestConfigReloadRecoversFromRealIgnoreSharingBarrier(t *testing.T) {
 		"generated/visible.go": goFile,
 		".codegraphignore":     "ignored/**\n",
 	})
+	t.Cleanup(func() {
+		t.Logf("CG160 watcher body exit: failed=%v state=%+v", t.Failed(), r.w.Stats())
+	})
 	r.waitState(t, StateWatching)
 
 	old := loadRepoConfig
