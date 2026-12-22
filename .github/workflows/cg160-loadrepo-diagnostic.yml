@@ -1,0 +1,155 @@
+name: CG160 LoadRepo root-cause diagnostic
+
+on:
+  push:
+    branches:
+      - diag/cg160-loadrepo-root-cause
+
+permissions:
+  contents: read
+
+jobs:
+  windows-full-context:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      CODEGRAPH_CG160_DIAG: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Use the runner temp volume
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+
+      - name: Record source and environment
+        shell: pwsh
+        run: |
+          $drive = (Split-Path $env:RUNNER_TEMP -Qualifier).TrimEnd(':')
+          @(
+            "captured_at_utc=$([DateTime]::UtcNow.ToString('o'))"
+            "image_os=$env:ImageOS"
+            "image_version=$env:ImageVersion"
+            "windows_product=$((Get-CimInstance Win32_OperatingSystem).Caption)"
+            "windows_version=$((Get-CimInstance Win32_OperatingSystem).Version)"
+            "windows_build=$((Get-CimInstance Win32_OperatingSystem).BuildNumber)"
+            "source_head=$(git rev-parse HEAD)"
+            "source_tree=$(git rev-parse 'HEAD^{tree}')"
+            "source_parent=$(git rev-parse HEAD^)"
+            "go_version=$(go version)"
+            "go_env=$(go env GOOS GOARCH CGO_ENABLED GOFLAGS)"
+            "gomaxprocs_env=$env:GOMAXPROCS"
+            "logical_processors=$env:NUMBER_OF_PROCESSORS"
+            "runner_temp=$env:RUNNER_TEMP"
+            "temp=$env:TEMP"
+            "tmp=$env:TMP"
+            "temp_volume=$((Get-Volume -DriveLetter $drive).FileSystem)"
+            "temp_volume_label=$((Get-Volume -DriveLetter $drive).FileSystemLabel)"
+          ) | Tee-Object cg160-runner-receipt.txt
+          Get-FileHash -Algorithm SHA256 internal/config/config.go,internal/config/sharing_windows.go,internal/config/sharing_windows_test.go,internal/watcher/config_busy_windows_test.go | Format-Table -AutoSize | Out-String | Tee-Object -Append cg160-runner-receipt.txt
+          fsutil fsinfo volumeinfo "$drive`:" | Tee-Object -Append cg160-runner-receipt.txt
+
+      - name: Show toolchain
+        shell: bash
+        run: |
+          go version
+          go env GOOS GOARCH CGO_ENABLED CC
+          gcc --version | head -n 1
+          git --version
+          node --version
+
+      - name: Build
+        run: go build ./cmd/codegraph
+
+      - name: Diagnose standalone CFML test processes
+        id: cfml-diagnostics
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          go test -c -o cfml-treesitter.test.exe ./internal/parser/treesitter
+          $parser_build = $LASTEXITCODE
+          go test -c -o cfml-indexer.test.exe ./internal/indexer
+          $indexer_build = $LASTEXITCODE
+          if ($parser_build -eq 0) {
+            & .\cfml-treesitter.test.exe `
+              '-test.run=^TestCFMLAdapterExtractsMixedSyntaxEvidence$' `
+              '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-treesitter.log
+            $parser_process_exit = $LASTEXITCODE
+            $parser_marker_status = if (Select-String -Path cfml-treesitter.log -SimpleMatch '=== RUN TestCFMLAdapterExtractsMixedSyntaxEvidence' -Quiet) { 0 } else { 125 }
+          } else {
+            $parser_process_exit = $parser_build
+            $parser_marker_status = 125
+          }
+          if ($indexer_build -eq 0) {
+            & .\cfml-indexer.test.exe `
+              '-test.run=^TestCFMLImportLifecycleAndFreshParity$' `
+              '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-indexer.log
+            $indexer_process_exit = $LASTEXITCODE
+            $indexer_marker_status = if (Select-String -Path cfml-indexer.log -SimpleMatch '=== RUN TestCFMLImportLifecycleAndFreshParity' -Quiet) { 0 } else { 125 }
+          } else {
+            $indexer_process_exit = $indexer_build
+            $indexer_marker_status = 125
+          }
+          $parser_process_exit_unsigned = if ($parser_process_exit -lt 0) { $parser_process_exit + 4294967296 } else { $parser_process_exit }
+          $indexer_process_exit_unsigned = if ($indexer_process_exit -lt 0) { $indexer_process_exit + 4294967296 } else { $indexer_process_exit }
+          @(
+            "parser_build=$parser_build"
+            "parser_process_exit=$parser_process_exit"
+            "parser_process_exit_hex=$('{0:X8}' -f $parser_process_exit_unsigned)"
+            "parser_marker_status=$parser_marker_status"
+            "indexer_build=$indexer_build"
+            "indexer_process_exit=$indexer_process_exit"
+            "indexer_process_exit_hex=$('{0:X8}' -f $indexer_process_exit_unsigned)"
+            "indexer_marker_status=$indexer_marker_status"
+          ) | Tee-Object cfml-diagnostics.txt
+          exit 0
+
+      - name: Upload CFML diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfml-windows-diagnostics
+          path: |
+            cfml-diagnostics.txt
+            cfml-treesitter.log
+            cfml-indexer.log
+          retention-days: 14
+
+      - name: Run full-context Go tests with LoadRepo diagnostics
+        shell: bash
+        run: |
+          set +e
+          go test -json -timeout 30m ./internal/store ./... > go-test-windows.json
+          status=$?
+          python .github/scripts/go-test-summary.py go-test-windows.json
+          exit $status
+
+      - name: Upload root-cause receipts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cg160-loadrepo-full-context
+          path: |
+            cg160-runner-receipt.txt
+            go-test-windows.json
+            cfml-diagnostics.txt
+            cfml-treesitter.log
+            cfml-indexer.log
+          if-no-files-found: warn
+          retention-days: 14

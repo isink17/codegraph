@@ -206,14 +206,23 @@ func LoadRepo(repoRoot string) (RepoConfig, error) {
 	}
 	path := RepoConfigPath(repoRoot)
 	data, err := os.ReadFile(path)
+	cg160Diag("repo-config-read", path, err, err, nil)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return RepoConfig{}, busyOr(err)
+		classified := busyOr(err)
+		cg160Diag("repo-config-error-return", path, err, classified, nil)
+		return RepoConfig{}, classified
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		cg160Diag("repo-config-missing-branch", path, err, nil, nil)
 	}
 	if err == nil {
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			if _, ok := errors.AsType[*json.SyntaxError](err); ok {
-				return RepoConfig{}, fmt.Errorf("%w: %w", ErrMalformedRepoConfig, err)
+				classified := fmt.Errorf("%w: %w", ErrMalformedRepoConfig, err)
+				cg160Diag("repo-config-json-error-return", path, err, classified, nil)
+				return RepoConfig{}, classified
 			}
+			cg160Diag("repo-config-json-error-return", path, err, err, nil)
 			return RepoConfig{}, err
 		}
 	}
@@ -233,22 +242,28 @@ func LoadRepo(repoRoot string) (RepoConfig, error) {
 	}
 	ignorePatterns, err := loadIgnorePatterns(repoRoot)
 	if err != nil {
+		cg160Diag("loadrepo-ignore-error-return", filepath.Join(repoRoot, ignoreFileName), err, err, nil)
 		return RepoConfig{}, err
 	}
 	if len(ignorePatterns) > 0 {
 		cfg.Exclude = append(cfg.Exclude, ignorePatterns...)
 	}
+	cg160Diag("loadrepo-success-return", filepath.Join(repoRoot, ignoreFileName), nil, nil, nil)
 	return cfg, nil
 }
 
 func loadIgnorePatterns(repoRoot string) ([]string, error) {
 	path := filepath.Join(repoRoot, ignoreFileName)
 	f, err := os.Open(path)
+	cg160Diag("ignore-os-open", path, err, err, f)
 	if errors.Is(err, os.ErrNotExist) {
+		cg160Diag("ignore-missing-return", path, err, nil, nil)
 		return nil, nil
 	}
 	if err != nil {
-		return nil, busyOr(err)
+		classified := busyOr(err)
+		cg160Diag("ignore-open-error-return", path, err, classified, nil)
+		return nil, classified
 	}
 	defer f.Close()
 
@@ -262,7 +277,10 @@ func loadIgnorePatterns(repoRoot string) ([]string, error) {
 		patterns = append(patterns, line)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, busyOr(err)
+		classified := busyOr(err)
+		cg160Diag("ignore-scan-error-return", path, err, classified, f)
+		return nil, classified
 	}
+	cg160Diag("ignore-success-return", path, nil, nil, f)
 	return patterns, nil
 }
