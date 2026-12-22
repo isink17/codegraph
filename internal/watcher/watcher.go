@@ -385,7 +385,7 @@ func (w *Watcher) runWatch(ctx context.Context, repoRoot string, repoID int64, d
 	if err != nil {
 		return err
 	}
-	defer func() { _ = fsw.Close() }()
+	defer func() { closeFSNotify(fsw.Events, fsw.Errors, fsw.Close) }()
 	eventsCh := fsw.Events
 	errorsCh := fsw.Errors
 
