@@ -9,6 +9,78 @@ permissions:
   contents: read
 
 jobs:
+  cg160-original-pr613:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ['1.26.0', '1.26.1']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7afa5617ccc5e5e46e8912dd72ced6946b8b8f2a
+          path: pr613-source
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: false
+      - name: Capture original source identity and runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location pr613-source
+          try {
+            @(
+              "captured_at_utc=$([DateTime]::UtcNow.ToString('o'))"
+              "runner_image=$env:ImageOS"
+              "runner_image_version=$env:ImageVersion"
+              "windows_version=$((Get-ComputerInfo).WindowsVersion)"
+              "windows_build=$((Get-ComputerInfo).OsBuildNumber)"
+              "go_version=$(go version)"
+              "source_commit=$(git rev-parse HEAD)"
+              "source_tree=$(git rev-parse 'HEAD^{tree}')"
+              "config_test_sha256=$((Get-FileHash internal/config/sharing_windows_test.go -Algorithm SHA256).Hash)"
+              "watcher_test_sha256=$((Get-FileHash internal/watcher/config_busy_windows_test.go -Algorithm SHA256).Hash)"
+            ) | Set-Content -Encoding utf8 ../cg160-original-runner-receipt.txt
+          } finally {
+            Pop-Location
+          }
+          Get-Content cg160-original-runner-receipt.txt
+      - name: Run original config CG-160 test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Push-Location pr613-source
+          go test -json -timeout=90s ./internal/config -run '^TestLoadRepoClassifiesAWindowsSharingBarrier$' -count=1 -v *> ../cg160-original-config-test.json
+          $testExit = $LASTEXITCODE
+          Pop-Location
+          "config_test_exit=$testExit" | Add-Content cg160-original-runner-receipt.txt
+          Get-Content cg160-original-config-test.json
+          exit $testExit
+      - name: Run original watcher CG-160 test
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Push-Location pr613-source
+          go test -json -timeout=90s ./internal/watcher -run '^TestConfigReloadRecoversFromRealIgnoreSharingBarrier$' -count=1 -v *> ../cg160-original-watcher-test.json
+          $testExit = $LASTEXITCODE
+          Pop-Location
+          "watcher_test_exit=$testExit" | Add-Content cg160-original-runner-receipt.txt
+          Get-Content cg160-original-watcher-test.json
+          exit $testExit
+      - name: Upload original-source diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cg160-original-pr613-go-${{ matrix.go-version }}
+          path: |
+            cg160-original-runner-receipt.txt
+            cg160-original-config-test.json
+            cg160-original-watcher-test.json
+          if-no-files-found: warn
+          retention-days: 30
   cg160:
     runs-on: windows-latest
     timeout-minutes: 12
