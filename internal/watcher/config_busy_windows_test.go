@@ -203,7 +203,10 @@ func cg160LogBarrier(t *testing.T, path string, held windows.Handle, stage strin
 		code = uint32(errno)
 	}
 	t.Logf(
-		"CG160 native barrier stage=%s requested=%q absolute=%q absolute_error=%v %s probe_open=%t probe_error=%T:%v probe_code=0x%08x probe_access=GENERIC_READ probe_share=FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE probe_disposition=OPEN_EXISTING probe_flags=FILE_ATTRIBUTE_NORMAL probe_read=%t %s",
+		"CG160 native barrier time_utc=%s pid=%d log_tid=%d stage=%s requested=%q absolute=%q absolute_error=%v %s probe_open=%t probe_error=%T:%v probe_code=0x%08x probe_access=GENERIC_READ probe_share=FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE probe_disposition=OPEN_EXISTING probe_flags=FILE_ATTRIBUTE_NORMAL probe_read=%t %s",
+		time.Now().UTC().Format(time.RFC3339Nano),
+		os.Getpid(),
+		windows.GetCurrentThreadId(),
 		stage,
 		path,
 		absPath,

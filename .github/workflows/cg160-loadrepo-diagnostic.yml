@@ -9,22 +9,57 @@ permissions:
   contents: read
 
 jobs:
-  windows-standalone-open:
+  windows-full-context:
     runs-on: windows-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        go-version: ['1.26.0', '1.26.1']
+    timeout-minutes: 75
+    env:
+      CODEGRAPH_CG160_DIAG: '1'
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version-file: go.mod
           cache: true
 
-      - name: Record runner and exact Go source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Use the runner temp volume
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+
+      - name: Download signed Microsoft Process Monitor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'cg160-procmon'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $dir 'ProcessMonitor.zip'
+          Invoke-WebRequest -Uri 'https://download.sysinternals.com/files/ProcessMonitor.zip' -OutFile $zip -TimeoutSec 60
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($zipHash -ne 'F4156A80F127F65D40DECDCEDC7C50720F7BDBC9F81DCE34E3A2F8D9737B561F') { throw "Unexpected Microsoft Procmon ZIP SHA256: $zipHash" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          "procmon_zip_sha256=$zipHash" | Tee-Object -FilePath (Join-Path $dir 'download-receipt.txt')
+
+      - name: Show toolchain
+        shell: bash
+        run: |
+          go version
+          go env GOOS GOARCH CGO_ENABLED CC
+          gcc --version | head -n 1
+          git --version
+          node --version
+
+      - name: Record exact source and runtime
         shell: pwsh
         run: |
           @(
@@ -36,42 +71,115 @@ jobs:
             "windows_build=$((Get-CimInstance Win32_OperatingSystem).BuildNumber)"
             "source_head=$(git rev-parse HEAD)"
             "source_tree=$(git rev-parse 'HEAD^{tree}')"
+            "source_parent=$(git rev-parse HEAD^)"
             "go_version=$(go version)"
             "go_env=$(go env GOOS GOARCH CGO_ENABLED GOFLAGS)"
+            "go_cc=$(go env CC)"
+            "git_version=$(git --version)"
+            "node_version=$(node --version)"
+            "java_version=$(& java -version 2>&1 | Select-Object -First 1)"
             "process_godebug=$env:GODEBUG"
+            "gomaxprocs_env=$env:GOMAXPROCS"
             "runner_temp=$env:RUNNER_TEMP"
-            "localappdata=$env:LOCALAPPDATA"
-          ) | Tee-Object cg160-open-receipt.txt
+            "temp=$env:TEMP"
+            "tmp=$env:TMP"
+          ) | Tee-Object cg160-runner-receipt.txt
           $goroot = go env GOROOT
-          Get-FileHash "$goroot/src/os/file.go","$goroot/src/os/file_windows.go","$goroot/src/syscall/syscall_windows.go" -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Tee-Object -Append cg160-open-receipt.txt
-          fsutil fsinfo volumeinfo (Split-Path $env:RUNNER_TEMP -Qualifier) | Tee-Object -Append cg160-open-receipt.txt
-          fsutil fsinfo volumeinfo (Split-Path "$env:LOCALAPPDATA\Temp" -Qualifier) | Tee-Object -Append cg160-open-receipt.txt
+          Get-FileHash "$goroot/src/os/file.go","$goroot/src/os/file_windows.go","$goroot/src/syscall/syscall_windows.go" -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Tee-Object -Append cg160-runner-receipt.txt
+          fsutil fsinfo volumeinfo (Split-Path $env:RUNNER_TEMP -Qualifier) | Tee-Object -Append cg160-runner-receipt.txt
 
-      - name: Build standalone barrier reproducer
+      - name: Build
+        run: go build ./cmd/codegraph
+
+      - name: Dedicated CG160 Windows barrier qualification
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.cg160_windows == true }}
+        shell: bash
+        run: go test ./internal/config -run '^TestLoadRepoClassifiesAWindowsSharingBarrier$' -count=1 -v
+
+      - name: Diagnose standalone CFML test processes
+        id: cfml-diagnostics
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          go test -c -o cfml-treesitter.test.exe ./internal/parser/treesitter
+          $parser_build = $LASTEXITCODE
+          go test -c -o cfml-indexer.test.exe ./internal/indexer
+          $indexer_build = $LASTEXITCODE
+          if ($parser_build -eq 0) {
+            & .\cfml-treesitter.test.exe '-test.run=^TestCFMLAdapterExtractsMixedSyntaxEvidence$' '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-treesitter.log
+            $parser_process_exit = $LASTEXITCODE
+            $parser_marker_status = if (Select-String -Path cfml-treesitter.log -SimpleMatch '=== RUN TestCFMLAdapterExtractsMixedSyntaxEvidence' -Quiet) { 0 } else { 125 }
+          } else {
+            $parser_process_exit = $parser_build
+            $parser_marker_status = 125
+          }
+          if ($indexer_build -eq 0) {
+            & .\cfml-indexer.test.exe '-test.run=^TestCFMLImportLifecycleAndFreshParity$' '-test.v' '-test.count=1' '-test.timeout=2m' *> cfml-indexer.log
+            $indexer_process_exit = $LASTEXITCODE
+            $indexer_marker_status = if (Select-String -Path cfml-indexer.log -SimpleMatch '=== RUN TestCFMLImportLifecycleAndFreshParity' -Quiet) { 0 } else { 125 }
+          } else {
+            $indexer_process_exit = $indexer_build
+            $indexer_marker_status = 125
+          }
+          $parser_process_exit_unsigned = if ($parser_process_exit -lt 0) { $parser_process_exit + 4294967296 } else { $parser_process_exit }
+          $indexer_process_exit_unsigned = if ($indexer_process_exit -lt 0) { $indexer_process_exit + 4294967296 } else { $indexer_process_exit }
+          @(
+            "parser_build=$parser_build"
+            "parser_process_exit=$parser_process_exit"
+            "parser_process_exit_hex=$('{0:X8}' -f $parser_process_exit_unsigned)"
+            "parser_marker_status=$parser_marker_status"
+            "indexer_build=$indexer_build"
+            "indexer_process_exit=$indexer_process_exit"
+            "indexer_process_exit_hex=$('{0:X8}' -f $indexer_process_exit_unsigned)"
+            "indexer_marker_status=$indexer_marker_status"
+          ) | Tee-Object cfml-diagnostics.txt
+          exit 0
+
+      - name: Upload CFML diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfml-windows-diagnostics
+          path: |
+            cfml-diagnostics.txt
+            cfml-treesitter.log
+            cfml-indexer.log
+          retention-days: 14
+
+      - name: Build asserted standalone barrier controls
         run: go build -o cg160-open-repro.exe ./.github/scripts/cg160-open-repro
 
-      - name: Compare same and cross process opens on runner temp volume
+      - name: Procmon capture and export preflight
+        id: procmon-preflight
         shell: pwsh
-        run: |
-          $env:CG160_REPRO_DIR = $env:RUNNER_TEMP
-          & .\cg160-open-repro.exe *> cg160-open-d-volume.log
-          if ($LASTEXITCODE -ne 0) { Get-Content cg160-open-d-volume.log; exit $LASTEXITCODE }
+        run: ./.github/scripts/cg160-procmon-trace.ps1 -Mode Preflight
 
-      - name: Compare same and cross process opens on local app data volume
+      - name: Run original full-context Windows Go tests under Procmon
+        if: ${{ steps.procmon-preflight.outcome == 'success' }}
         shell: pwsh
-        run: |
-          $env:CG160_REPRO_DIR = Join-Path $env:LOCALAPPDATA 'Temp'
-          & .\cg160-open-repro.exe *> cg160-open-c-volume.log
-          if ($LASTEXITCODE -ne 0) { Get-Content cg160-open-c-volume.log; exit $LASTEXITCODE }
+        run: ./.github/scripts/cg160-procmon-trace.ps1 -Mode FullContext
 
-      - name: Upload standalone evidence
+      - name: Upload Procmon and Go receipts
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: cg160-open-repro-go-${{ matrix.go-version }}
+          name: cg160-final-procmon-full-context
           path: |
-            cg160-open-receipt.txt
-            cg160-open-d-volume.log
-            cg160-open-c-volume.log
+            cg160-runner-receipt.txt
+            go-test-windows.json
+            go-test-windows-stderr.txt
+            cg160-procmon-target-events.csv
+            cfml-diagnostics.txt
+            cfml-treesitter.log
+            cfml-indexer.log
+            ${{ runner.temp }}/cg160-procmon/**
+            ${{ runner.temp }}/cg160-procmon-preflight.pml
+            ${{ runner.temp }}/cg160-procmon-preflight.csv
+            ${{ runner.temp }}/cg160-procmon-preflight-filtered.csv
+            ${{ runner.temp }}/cg160-procmon-full-context.pml
+            ${{ runner.temp }}/cg160-procmon-receipt.txt
+            ${{ runner.temp }}/cg160-procmon-terminate.log
+            ${{ runner.temp }}/cg160-open-preflight*
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
