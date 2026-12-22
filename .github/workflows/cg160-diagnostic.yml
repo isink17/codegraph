@@ -154,13 +154,25 @@ jobs:
           "config_test_exit=$testExit" | Add-Content cg160-runner-receipt.txt
           Get-Content cg160-config-test.json
           exit $testExit
+      - name: Run fsnotify Close regression
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Push-Location third_party/fsnotify
+          go test -json -timeout=30s . -run '^TestSendErrorPreservesCloseRequest$' -count=1 *> ..\..\cg160-fsnotify-test.json
+          $testExit = $LASTEXITCODE
+          Pop-Location
+          "fsnotify_test_exit=$testExit" | Add-Content cg160-runner-receipt.txt
+          Get-Content cg160-fsnotify-test.json
+          exit $testExit
       - name: Run watcher CG-160 test sequentially
         if: ${{ always() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           go test -json -timeout=90s ./internal/watcher `
-            -run '^TestConfigReloadRecoversFromRealIgnoreSharingBarrier$' `
+            -run '^(TestCloseFSNotifyDrainsChannelsUntilCloseReturns|TestConfigReloadRecoversFromRealIgnoreSharingBarrier|TestWatcherReconcilesAfterEventOverflow)$' `
             -count=1 -v *> cg160-watcher-test.json
           $testExit = $LASTEXITCODE
           "watcher_test_exit=$testExit" | Add-Content cg160-runner-receipt.txt
@@ -174,6 +186,7 @@ jobs:
           path: |
             cg160-runner-receipt.txt
             cg160-config-test.json
+            cg160-fsnotify-test.json
             cg160-watcher-test.json
           if-no-files-found: warn
           retention-days: 30
