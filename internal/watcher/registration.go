@@ -69,13 +69,41 @@ func addWatchTree(target *fsnotify.Watcher, repoRoot, root string, includes, exc
 	})
 }
 
+// closeFSNotify keeps both output channels draining while the backend closes.
+func closeFSNotify(events <-chan fsnotify.Event, errors <-chan error, closeFn func() error) {
+	done := make(chan error, 1)
+	go func() {
+		done <- closeFn()
+	}()
+	for events != nil || errors != nil {
+		select {
+		case _, ok := <-events:
+			if !ok {
+				events = nil
+			}
+		case _, ok := <-errors:
+			if !ok {
+				errors = nil
+			}
+		case err := <-done:
+			if err != nil {
+				return
+			}
+			done = nil
+		}
+	}
+	if done != nil {
+		<-done
+	}
+}
+
 func replaceWatchTree(current *fsnotify.Watcher, makeWatcher func() (*fsnotify.Watcher, error), repoRoot string, includes, excludes []string, watchedDirs map[string]struct{}, closeFirst bool) (*fsnotify.Watcher, error) {
 	// closeFirst is used after a lost/closed event stream: the old watcher must
 	// be closed before its replacement is created. Config changes keep the old
 	// tree alive until the replacement is registered, so a failed replacement
 	// does not create an avoidable observation gap.
 	if closeFirst {
-		_ = current.Close()
+		closeFSNotify(current.Events, current.Errors, current.Close)
 	}
 	next, err := makeWatcher()
 	if err != nil {
@@ -83,11 +111,11 @@ func replaceWatchTree(current *fsnotify.Watcher, makeWatcher func() (*fsnotify.W
 	}
 	clear(watchedDirs)
 	if err := addWatchTree(next, repoRoot, repoRoot, includes, excludes, watchedDirs, nil); err != nil {
-		_ = next.Close()
+		closeFSNotify(next.Events, next.Errors, next.Close)
 		return nil, err
 	}
 	if !closeFirst {
-		_ = current.Close()
+		closeFSNotify(current.Events, current.Errors, current.Close)
 	}
 	return next, nil
 }

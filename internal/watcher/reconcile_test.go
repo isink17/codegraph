@@ -175,16 +175,14 @@ func TestWatcherReconcilesAfterEventOverflow(t *testing.T) {
 	var prev *fsnotify.Watcher
 	var stillWatched atomic.Int64
 	stillWatched.Store(-1)
-	// Errors is swapped for a test-owned channel: sending on fsnotify's own
-	// channel races with its shutdown.
+	// Inject through the public channel so watcher shutdown drains the same
+	// channel that fsnotify's backend sends to.
 	watcherCreatedHook = func(w *fsnotify.Watcher) {
 		if prev != nil {
 			stillWatched.Store(int64(len(prev.WatchList())))
 		}
 		prev = w
-		errs := make(chan error, 1)
-		w.Errors = errs
-		inject <- injected{w, errs}
+		inject <- injected{w, w.Errors}
 	}
 	t.Cleanup(func() { watcherCreatedHook = nil })
 	r := startLiveRepo(t, map[string]string{"main.go": "package main\n"})
