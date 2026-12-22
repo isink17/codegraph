@@ -139,11 +139,14 @@ func TestWatcherIndexesFilesOfMovedInDirectory(t *testing.T) {
 }
 
 // A directory moved out of the repository arrives as one rename event for the
-// directory; its files must leave the graph too.
+// directory; its files must leave the graph too. On Windows, fsnotify's
+// descendant directory watches make the OS deny moving their ancestor outside
+// the watched tree, even with FILE_SHARE_DELETE. That platform case remains
+// unqualified when the rename is denied.
 func TestWatcherRetiresFilesOfMovedOutDirectory(t *testing.T) {
 	r := startLiveRepo(t, map[string]string{"main.go": "package main\n", "pkg/a.go": goFile, "pkg/sub/b.go": goFile})
 	if err := os.Rename(filepath.Join(r.root, "pkg"), filepath.Join(t.TempDir(), "gone")); err != nil {
-		t.Skipf("cannot rename across temp dirs: %v", err)
+		t.Skipf("rename while watcher is active failed; moved-out behavior remains unqualified: %v", err)
 	}
 	r.waitLive(t, "moved-out files", func(p []string) bool {
 		return slices.Equal(p, []string{"main.go"})
