@@ -37,7 +37,7 @@ jobs:
             "go_version=$(go version)"
             "go_env=$(go env GOOS GOARCH CGO_ENABLED GOTOOLCHAIN)"
             "source_commit=$(git rev-parse HEAD)"
-            "source_tree=$(git rev-parse HEAD^{tree})"
+            "source_tree=$(git rev-parse 'HEAD^{tree}')"
             "runner_temp=$env:RUNNER_TEMP"
             "temp_volume=$((Get-Volume -DriveLetter $tempDrive | Select-Object -ExpandProperty FileSystem))"
             "temp_volume_label=$((Get-Volume -DriveLetter $tempDrive | Select-Object -ExpandProperty FileSystemLabel))"
