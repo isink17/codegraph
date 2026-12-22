@@ -1,0 +1,68 @@
+name: CG-160 focused Windows diagnostic
+
+on:
+  push:
+    branches:
+      - diag/cg160-hosted-diagnostics
+
+permissions:
+  contents: read
+
+jobs:
+  cg160:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ['1.26.0', '1.26.1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: true
+      - name: Capture runner and source identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tempDrive = $env:RUNNER_TEMP.Substring(0, 1)
+          @(
+            "captured_at_utc=$([DateTime]::UtcNow.ToString('o'))"
+            "runner_image=$env:ImageOS"
+            "runner_image_version=$env:ImageVersion"
+            "windows_product=$((Get-ComputerInfo).WindowsProductName)"
+            "windows_version=$((Get-ComputerInfo).WindowsVersion)"
+            "windows_build=$((Get-ComputerInfo).OsBuildNumber)"
+            "go_version=$(go version)"
+            "go_env=$(go env GOOS GOARCH CGO_ENABLED GOTOOLCHAIN)"
+            "source_commit=$(git rev-parse HEAD)"
+            "source_tree=$(git rev-parse HEAD^{tree})"
+            "runner_temp=$env:RUNNER_TEMP"
+            "temp_volume=$((Get-Volume -DriveLetter $tempDrive | Select-Object -ExpandProperty FileSystem))"
+            "temp_volume_label=$((Get-Volume -DriveLetter $tempDrive | Select-Object -ExpandProperty FileSystemLabel))"
+          ) | Set-Content -Encoding utf8 cg160-runner-receipt.txt
+          Get-FileHash internal/config/sharing_windows_test.go, internal/watcher/config_busy_windows_test.go -Algorithm SHA256 |
+            Format-Table -AutoSize | Out-String | Add-Content cg160-runner-receipt.txt
+          Get-Content cg160-runner-receipt.txt
+      - name: Run only the two CG-160 Windows tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          go test -json -timeout=90s ./internal/config ./internal/watcher `
+            -run '^(TestLoadRepoClassifiesAWindowsSharingBarrier|TestConfigReloadRecoversFromRealIgnoreSharingBarrier)$' `
+            -count=1 -v *> cg160-go-test.json
+          $testExit = $LASTEXITCODE
+          "go_test_exit=$testExit" | Add-Content cg160-runner-receipt.txt
+          Get-Content cg160-go-test.json
+          exit $testExit
+      - name: Upload raw diagnostic evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cg160-windows-go-${{ matrix.go-version }}
+          path: |
+            cg160-runner-receipt.txt
+            cg160-go-test.json
+          if-no-files-found: warn
+          retention-days: 30
