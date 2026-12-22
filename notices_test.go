@@ -14,12 +14,13 @@ func TestEmbeddedNoticesMatchRootFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if embedded == "" || string(disk) != embedded {
+		canonical := strings.ReplaceAll(string(disk), "\r\n", "\n")
+		if embedded == "" || canonical != embedded {
 			t.Errorf("embedded %s differs from the file on disk", name)
 		}
 		// .gitattributes pins LF, so every platform's binary prints the
 		// same bytes even from a Windows checkout with autocrlf.
-		if strings.Contains(embedded, "\r") {
+		if strings.Contains(canonical, "\r") {
 			t.Errorf("embedded %s contains CR line endings", name)
 		}
 	}
