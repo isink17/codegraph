@@ -45,16 +45,28 @@ jobs:
           Get-FileHash internal/config/sharing_windows_test.go, internal/watcher/config_busy_windows_test.go -Algorithm SHA256 |
             Format-Table -AutoSize | Out-String | Add-Content cg160-runner-receipt.txt
           Get-Content cg160-runner-receipt.txt
-      - name: Isolate the watcher CG-160 Windows test
+      - name: Run config CG-160 test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          go test -json -timeout=90s ./internal/config `
+            -run '^TestLoadRepoClassifiesAWindowsSharingBarrier$' `
+            -count=1 -v *> cg160-config-test.json
+          $testExit = $LASTEXITCODE
+          "config_test_exit=$testExit" | Add-Content cg160-runner-receipt.txt
+          Get-Content cg160-config-test.json
+          exit $testExit
+      - name: Run watcher CG-160 test sequentially
+        if: ${{ always() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           go test -json -timeout=90s ./internal/watcher `
             -run '^TestConfigReloadRecoversFromRealIgnoreSharingBarrier$' `
-            -count=1 -v *> cg160-go-test.json
+            -count=1 -v *> cg160-watcher-test.json
           $testExit = $LASTEXITCODE
-          "go_test_exit=$testExit" | Add-Content cg160-runner-receipt.txt
-          Get-Content cg160-go-test.json
+          "watcher_test_exit=$testExit" | Add-Content cg160-runner-receipt.txt
+          Get-Content cg160-watcher-test.json
           exit $testExit
       - name: Upload raw diagnostic evidence
         if: ${{ always() }}
@@ -63,6 +75,7 @@ jobs:
           name: cg160-windows-go-${{ matrix.go-version }}
           path: |
             cg160-runner-receipt.txt
-            cg160-go-test.json
+            cg160-config-test.json
+            cg160-watcher-test.json
           if-no-files-found: warn
           retention-days: 30
