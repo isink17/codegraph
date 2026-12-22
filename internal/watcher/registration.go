@@ -87,6 +87,7 @@ func closeFSNotify(events <-chan fsnotify.Event, errors <-chan error, closeFn fu
 			}
 		case err := <-done:
 			if err != nil {
+				// Close can fail before the backend closes its channels; don't wait forever.
 				return
 			}
 			done = nil
