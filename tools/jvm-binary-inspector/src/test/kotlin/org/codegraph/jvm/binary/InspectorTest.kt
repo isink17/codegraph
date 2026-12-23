@@ -18,6 +18,7 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.MethodInsnNode
 import kotlin.coroutines.Continuation
 
 class InspectorTest {
@@ -118,7 +119,16 @@ class InspectorTest {
 
     @Test
     fun compiledJavaCallerUsesTheExactSuspendOverload() {
-        assertNotNull(Caller::class.java.getDeclaredMethod("callSuspend", Api::class.java, Continuation::class.java))
+        val caller = readNode(classBytes("sample/Caller"))
+        val method = caller.methods.single { it.name == "callSuspend" }
+        val invocations = method.instructions.toArray().filterIsInstance<MethodInsnNode>()
+        assertEquals(1, invocations.size)
+        assertEquals("sample/Api", invocations.single().owner)
+        assertEquals("load", invocations.single().name)
+        assertEquals(
+            "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+            invocations.single().desc,
+        )
     }
 
     @Test
