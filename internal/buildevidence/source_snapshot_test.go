@@ -143,6 +143,39 @@ func TestBuildSourceSnapshotSeparatesSelectedGeneratedAndExcludedCandidates(t *t
 	}
 }
 
+func TestBuildSourceSnapshotPreservesExplicitEmptyRootLists(t *testing.T) {
+	root, artifact, raw, model := sourceSnapshotFixture(t)
+	raw.SourceRootsBefore = nil
+	raw.SourceRootsAfter = nil
+	raw.GeneratedRootsBefore = nil
+	raw.GeneratedRootsAfter = nil
+	snapshot, err := buildSourceSnapshotContext(context.Background(), root, artifact, raw, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.SourceRoots == nil || snapshot.GeneratedRoots == nil {
+		t.Fatalf("empty root lists became absent: source=%#v generated=%#v", snapshot.SourceRoots, snapshot.GeneratedRoots)
+	}
+	encoded, err := snapshot.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"source_roots":[]`) || !strings.Contains(string(encoded), `"generated_roots":[]`) {
+		t.Fatalf("empty roots were not serialized explicitly: %s", encoded)
+	}
+	decoded, err := DecodeSourceSnapshot(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.SourceRoots == nil || decoded.GeneratedRoots == nil {
+		t.Fatalf("round trip lost explicit empty roots: source=%#v generated=%#v", decoded.SourceRoots, decoded.GeneratedRoots)
+	}
+	decoded.SourceRoots = nil
+	if err := decoded.Validate(); err == nil {
+		t.Fatal("absent source roots were accepted as an explicit empty list")
+	}
+}
+
 func TestSourceSnapshotValidatorSeparatesRecordedBytesFromCurrentSelection(t *testing.T) {
 	root, artifact, raw, model := sourceSnapshotFixture(t)
 	snapshot, err := buildSourceSnapshotContext(context.Background(), root, artifact, raw, model)
