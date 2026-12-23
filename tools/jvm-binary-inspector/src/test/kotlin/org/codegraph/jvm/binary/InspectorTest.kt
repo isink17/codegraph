@@ -1,5 +1,11 @@
 package org.codegraph.jvm.binary
 
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Comparator
+import javax.tools.ToolProvider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -12,6 +18,7 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
+import kotlin.coroutines.Continuation
 
 class InspectorTest {
     private fun classBytes(name: String): ByteArray =
@@ -30,6 +37,8 @@ class InspectorTest {
                 "overloaded(I)Ljava/lang/String;",
                 "renamed(Ljava/lang/String;)Ljava/lang/String;",
                 "withDefault(Ljava/lang/String;)Ljava/lang/String;",
+                "load(Ljava/lang/Number;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                "load(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
             ),
             result.methods.map { it.jvm_name + it.descriptor }.toSet(),
         )
@@ -38,7 +47,7 @@ class InspectorTest {
         assertEquals("unique", echo.metadata_association)
         assertEquals("verified", echo.binary_signature_state)
         assertEquals("exact", echo.confidence)
-        assertEquals(5, result.unassociated_method_count)
+        assertEquals(7, result.unassociated_method_count)
         assertEquals("unknown", result.trust.current_build_freshness)
         assertEquals("unknown", result.trust.compiler_input_completeness)
     }
@@ -85,6 +94,80 @@ class InspectorTest {
     @Test
     fun compiledJavaCallerUsesTheVerifiedMethod() {
         assertEquals("ok", Caller().call(Api()))
+    }
+
+    @Test
+    fun verifiesSuspendExtensionOverloadsWithoutPromotingBuildTrust() {
+        val result = inspect(classBytes("sample/Api"))
+        assertEquals(
+            setOf(
+                "load(Ljava/lang/Number;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                "load(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+            ),
+            result.methods.filter { it.kotlin_name == "load" }.map { it.jvm_name + it.descriptor }.toSet(),
+        )
+        assertFalse(result.methods.any { it.kotlin_name == "hiddenSuspend" })
+        assertFalse(result.methods.any { it.descriptor.contains("java/lang/Object;Lkotlin/coroutines/Continuation;") })
+        assertEquals(1, result.unsupported_declarations)
+        assertEquals("unknown", result.trust.source_to_binary_association)
+        assertEquals("unknown", result.trust.current_gradle_task_selection)
+        assertEquals("unknown", result.trust.current_build_freshness)
+        assertEquals("unknown", result.trust.compiler_input_completeness)
+        assertEquals("unknown", result.trust.compiler_output_ownership)
+    }
+
+    @Test
+    fun compiledJavaCallerUsesTheExactSuspendOverload() {
+        assertNotNull(Caller::class.java.getDeclaredMethod("callSuspend", Api::class.java, Continuation::class.java))
+    }
+
+    @Test
+    fun javacRejectsSameSpellingSuspendWrongReceiver() {
+        val (exitCode, output) = compileJava(
+            """
+            import kotlin.coroutines.Continuation;
+            import sample.Api;
+            final class WrongReceiver { Object call(Api api, Continuation continuation) {
+                return api.load(new Object(), continuation);
+            } }
+            """.trimIndent(),
+        )
+        assertFalse(exitCode == 0, output)
+        assertTrue(output.contains("no suitable method") || output.contains("not applicable"), output)
+    }
+
+    @Test
+    fun javacRejectsAmbiguousSuspendOverload() {
+        val (exitCode, output) = compileJava(
+            """
+            import kotlin.coroutines.Continuation;
+            import sample.Api;
+            final class AmbiguousReceiver { Object call(Api api, Continuation continuation) {
+                return api.load(null, continuation);
+            } }
+            """.trimIndent(),
+        )
+        assertFalse(exitCode == 0, output)
+        assertTrue(output.contains("ambiguous"), output)
+    }
+
+    @Test
+    fun rejectsAmbiguousSuspendClassfileSignature() {
+        val node = readNode(classBytes("sample/Api"))
+        val original = node.methods.single {
+            it.name == "load" && it.desc == "(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+        }
+        node.methods.add(
+            org.objectweb.asm.tree.MethodNode(
+                Opcodes.ASM9,
+                original.access,
+                original.name,
+                original.desc,
+                original.signature,
+                original.exceptions?.toTypedArray(),
+            ),
+        )
+        assertFailsWith<Exception> { inspect(writeNode(node)) }
     }
 
     @Test
@@ -169,6 +252,35 @@ class InspectorTest {
 
     private fun writeNode(node: ClassNode): ByteArray =
         ClassWriter(0).also(node::accept).toByteArray()
+
+    private fun compileJava(source: String): Pair<Int, String> {
+        val compiler = ToolProvider.getSystemJavaCompiler() ?: error("JDK Java compiler is unavailable")
+        val temp = Files.createTempDirectory("codegraph-inspector-test-")
+        try {
+            val sourcePath = temp.resolve("Control.java")
+            val outputDir = Files.createDirectory(temp.resolve("classes"))
+            Files.writeString(sourcePath, source)
+            val apiClasses = Path.of(Api::class.java.protectionDomain.codeSource.location.toURI())
+            val kotlinStdlib = Path.of(Continuation::class.java.protectionDomain.codeSource.location.toURI())
+            val output = ByteArrayOutputStream()
+            val exitCode = compiler.run(
+                null,
+                output,
+                output,
+                "-proc:none",
+                "-classpath",
+                listOf(apiClasses, kotlinStdlib).joinToString(File.pathSeparator),
+                "-d",
+                outputDir.toString(),
+                sourcePath.toString(),
+            )
+            return exitCode to output.toString(Charsets.UTF_8)
+        } finally {
+            Files.walk(temp).use { paths ->
+                paths.sorted(Comparator.reverseOrder<Path>()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
 
     private fun metadataAnnotation(node: ClassNode) =
         assertNotNull(node.visibleAnnotations?.singleOrNull { it.desc == "Lkotlin/Metadata;" })

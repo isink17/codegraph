@@ -9,6 +9,9 @@ open class Api {
     fun overloaded(value: Int): String = value.toString()
     @JvmName("renamed") fun named(value: String): String = value
     fun withDefault(value: String = "d"): String = value
+    suspend fun String.load(): String = this
+    suspend fun Number.load(): Number = this
+    private suspend fun String.hiddenSuspend(): String = this
 
     companion object {
         fun companionMethod(value: String): String = value

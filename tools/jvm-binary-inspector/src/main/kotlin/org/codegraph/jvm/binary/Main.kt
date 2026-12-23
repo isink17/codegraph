@@ -8,7 +8,6 @@ import kotlin.Metadata
 import kotlin.metadata.ClassKind
 import kotlin.metadata.kind
 import kotlin.metadata.MemberKind
-import kotlin.metadata.isSuspend
 import kotlin.metadata.visibility
 import kotlin.metadata.Visibility
 import kotlin.metadata.jvm.JvmMethodSignature
@@ -201,8 +200,7 @@ internal fun inspect(bytes: ByteArray): Result {
     for (function in kmClass.functions) {
         if (
             function.kind != MemberKind.DECLARATION ||
-            function.visibility != Visibility.PUBLIC ||
-            function.isSuspend
+            function.visibility != Visibility.PUBLIC
         ) {
             unsupported++
             continue
