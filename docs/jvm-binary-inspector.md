@@ -55,8 +55,10 @@ means the supported Kotlin metadata signature matched exactly one method in
 that same table. The helper uses the official `KotlinClassMetadata.readStrict`
 API and accepts only metadata version `[2,3,0]`; other versions fail closed.
 
-The initial declaration boundary is public ordinary, non-suspend instance
-functions declared in public top-level Kotlin classes. Constructors,
+The initial declaration boundary is public ordinary and suspend instance
+functions declared in public top-level Kotlin classes. Suspend signatures
+include the compiler-emitted continuation parameter and return descriptor from
+Kotlin metadata. Constructors,
 overloads without unique signatures, facades, companions, objects, interfaces,
 static methods, synthetic methods, bridges, and other unsupported shapes do
 not produce verified rows. A method without a supported metadata association

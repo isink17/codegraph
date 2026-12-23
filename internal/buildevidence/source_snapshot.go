@@ -789,7 +789,8 @@ func normalizedRawPaths(paths []string) []string {
 }
 
 func uniqueSorted(values []string) []string {
-	out := append([]string(nil), values...)
+	out := make([]string, len(values))
+	copy(out, values)
 	sort.Strings(out)
 	if len(out) < 2 {
 		return out
